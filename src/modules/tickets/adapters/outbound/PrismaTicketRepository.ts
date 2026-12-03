@@ -1,0 +1,83 @@
+import { randomUUID } from 'node:crypto';
+import { AttentionState, Prisma, TicketStatus } from '@prisma/client';
+import { prisma } from '../../../../infrastructure/database/prisma';
+import type { CreateTicketInput, TicketRepository } from '../../domain/ports/TicketRepository';
+
+export class TicketDomainError extends Error {
+  constructor(public readonly statusCode: number, message: string) { super(message); }
+}
+
+const ticketView = {
+  id: true, code: true, title: true, description: true, status: true,
+  priority: true, createdAt: true, updatedAt: true, assignedAgentId: true,
+  category: { select: { id: true, name: true } },
+  orderId: true,
+  conversation: { select: { id: true, userId: true, attentionState: true } },
+} satisfies Prisma.TicketSelect;
+
+export class PrismaTicketRepository implements TicketRepository {
+  listCategories() {
+    return prisma.ticketCategory.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, requiresOrder: true, defaultPriority: true },
+      orderBy: { name: 'asc' }
+    });
+  }
+  async create(input: CreateTicketInput) {
+    return prisma.$transaction(async (tx) => {
+      const category = await tx.ticketCategory.findUnique({ where: { id: input.categoryId } });
+      if (!category || !category.isActive) throw new TicketDomainError(404, 'Categoría no disponible');
+      if (category.requiresOrder && !input.orderId) {
+        throw new TicketDomainError(422, 'Esta categoría requiere un pedido');
+      }
+      if (input.orderId) {
+        const order = await tx.order.findFirst({
+          where: { id: input.orderId, customerUserId: input.customerId },
+          select: { id: true }
+        });
+        if (!order) throw new TicketDomainError(403, 'Pedido no disponible para este cliente');
+      }
+      const policy = await tx.slaPolicy.findUnique({ where: { priority: category.defaultPriority } });
+      if (!policy) throw new TicketDomainError(500, 'Falta configurar la política SLA');
+      const code = `AJ-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+      const ticket = await tx.ticket.create({
+        data: {
+          code, categoryId: category.id, orderId: input.orderId,
+          title: input.title, description: input.description,
+          priority: category.defaultPriority, status: TicketStatus.OPEN,
+        }
+      });
+      await tx.conversation.create({
+        data: { userId: input.customerId, ticketId: ticket.id, attentionState: AttentionState.WAITING_AGENT }
+      });
+      await tx.slaCycle.create({
+        data: {
+          ticketId: ticket.id, cycleNumber: 1,
+          prioritySnapshot: category.defaultPriority,
+          firstResponseTargetMinutes: policy.firstResponseMinutes,
+          resolutionTargetMinutes: policy.resolutionMinutes,
+          startedAt: ticket.createdAt,
+        }
+      });
+      await tx.ticketHistory.create({
+        data: { ticketId: ticket.id, actorUserId: input.customerId, eventType: 'CREATED',
+          details: { channel: 'CHAT_WEB', origin: 'customer_api' } }
+      });
+      return tx.ticket.findUniqueOrThrow({ where: { id: ticket.id }, select: ticketView });
+    });
+  }
+
+  async list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER') {
+    return prisma.ticket.findMany({
+      where: role === 'CUSTOMER' ? { conversation: { is: { userId } } } : {},
+      select: ticketView, orderBy: { createdAt: 'desc' }, take: 50,
+    });
+  }
+
+  async get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER') {
+    return prisma.ticket.findFirst({
+      where: { id, ...(role === 'CUSTOMER' ? { conversation: { is: { userId } } } : {}) },
+      select: ticketView,
+    });
+  }
+}
