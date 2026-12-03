@@ -1,0 +1,516 @@
+// Helpdesk AJ — esquema inicial; Prisma ORM 6.19.x.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  AGENT
+  CUSTOMER
+}
+
+enum Availability {
+  AVAILABLE
+  BUSY
+  OFFLINE
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+enum AttentionState {
+  BOT
+  WAITING_AGENT
+  HUMAN
+  FINISHED
+}
+
+enum SenderType {
+  CUSTOMER
+  AGENT
+  BOT
+  SYSTEM
+}
+
+enum BotNodeType {
+  MESSAGE
+  CHOICE
+  TEXT_INPUT
+  END
+  HANDOFF
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum IndexOperation {
+  UPSERT
+  DELETE
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+model User {
+  id               String               @id @default(uuid()) @db.Uuid
+  name             String               @db.VarChar(160)
+  email            String               @unique @db.VarChar(254)
+  passwordHash     String               @map("password_hash")
+  role             Role
+  isActive         Boolean              @default(true) @map("is_active")
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  disabledAt       DateTime?            @map("disabled_at") @db.Timestamptz(6)
+  sessions         AuthSession[]
+  agent            Agent?
+  conversations    Conversation[]
+  sentMessages     Message[]
+  orders           Order[]
+  assignedTickets  Ticket[]             @relation("AssignedAgent")
+  history          TicketHistory[]
+  assignmentsFrom  TicketAssignment[]   @relation("AssignmentFrom")
+  assignmentsTo    TicketAssignment[]   @relation("AssignmentTo")
+  assignmentsActor TicketAssignment[]   @relation("AssignmentActor")
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+  rotation         AssignmentRotation[]
+
+  @@map("users")
+}
+
+model AuthSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("auth_sessions")
+}
+
+model GuestSession {
+  id            String              @id @default(uuid()) @db.Uuid
+  name          String?             @db.VarChar(160)
+  email         String?             @db.VarChar(254)
+  tokenHash     String              @unique @map("token_hash")
+  verifiedAt    DateTime?           @map("verified_at") @db.Timestamptz(6)
+  expiresAt     DateTime            @map("expires_at") @db.Timestamptz(6)
+  revokedAt     DateTime?           @map("revoked_at") @db.Timestamptz(6)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  verifications EmailVerification[]
+  conversations Conversation[]
+
+  @@map("guest_sessions")
+}
+
+model EmailVerification {
+  id             String       @id @default(uuid()) @db.Uuid
+  guestSessionId String       @map("guest_session_id") @db.Uuid
+  codeHash       String       @map("code_hash")
+  expiresAt      DateTime     @map("expires_at") @db.Timestamptz(6)
+  attemptCount   Int          @default(0) @map("attempt_count")
+  consumedAt     DateTime?    @map("consumed_at") @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  guestSession   GuestSession @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
+
+  @@index([guestSessionId, expiresAt])
+  @@map("email_verifications")
+}
+
+model Agent {
+  userId       String       @id @map("user_id") @db.Uuid
+  availability Availability @default(OFFLINE)
+  capacity     Int          @default(5)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("agents")
+}
+
+model TicketCategory {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @unique @db.VarChar(120)
+  defaultPriority Priority @default(MEDIUM) @map("default_priority")
+  requiresOrder   Boolean  @default(false) @map("requires_order")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tickets         Ticket[]
+
+  @@map("ticket_categories")
+}
+
+model Conversation {
+  id             String         @id @default(uuid()) @db.Uuid
+  userId         String?        @map("user_id") @db.Uuid
+  guestSessionId String?        @map("guest_session_id") @db.Uuid
+  ticketId       String?        @unique @map("ticket_id") @db.Uuid
+  attentionState AttentionState @default(BOT) @map("attention_state")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user           User?          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  guestSession   GuestSession?  @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
+  ticket         Ticket?        @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+  messages       Message[]
+  botSessions    BotSession[]
+
+  @@index([userId, createdAt])
+  @@index([guestSessionId, createdAt])
+  @@map("conversations")
+}
+
+model Ticket {
+  id              String             @id @default(uuid()) @db.Uuid
+  code            String             @unique @db.VarChar(24)
+  categoryId      String             @map("category_id") @db.Uuid
+  assignedAgentId String?            @map("assigned_agent_id") @db.Uuid
+  orderId         String?            @map("order_id") @db.Uuid
+  priority        Priority
+  status          TicketStatus       @default(OPEN)
+  title           String             @db.VarChar(200)
+  description     String
+  resolutionText  String?            @map("resolution_text")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  resolvedAt      DateTime?          @map("resolved_at") @db.Timestamptz(6)
+  category        TicketCategory     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  assignedAgent   User?              @relation("AssignedAgent", fields: [assignedAgentId], references: [id], onDelete: Restrict)
+  order           Order?             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  conversation    Conversation?
+  history         TicketHistory[]
+  assignments     TicketAssignment[]
+  attachments     Attachment[]
+  slaCycles       SlaCycle[]
+  notifications   Notification[]
+
+  @@index([status, priority, createdAt])
+  @@index([assignedAgentId, status])
+  @@index([categoryId, orderId, status])
+  @@map("tickets")
+}
+
+model Message {
+  id              String       @id @default(uuid()) @db.Uuid
+  conversationId  String       @map("conversation_id") @db.Uuid
+  senderType      SenderType   @map("sender_type")
+  senderUserId    String?      @map("sender_user_id") @db.Uuid
+  body            String
+  clientMessageId String?      @map("client_message_id") @db.VarChar(100)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  senderUser      User?        @relation(fields: [senderUserId], references: [id], onDelete: Restrict)
+  attachments     Attachment[]
+
+  @@unique([conversationId, clientMessageId])
+  @@index([conversationId, createdAt, id])
+  @@map("messages")
+}
+
+model TicketHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  ticketId    String   @map("ticket_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  eventType   String   @map("event_type") @db.VarChar(80)
+  details     Json     @default("{}") @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  ticket      Ticket   @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_history")
+}
+
+model TicketAssignment {
+  id          String   @id @default(uuid()) @db.Uuid
+  ticketId    String   @map("ticket_id") @db.Uuid
+  fromAgentId String?  @map("from_agent_id") @db.Uuid
+  toAgentId   String?  @map("to_agent_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  ticket      Ticket   @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+  fromAgent   User?    @relation("AssignmentFrom", fields: [fromAgentId], references: [id], onDelete: Restrict)
+  toAgent     User?    @relation("AssignmentTo", fields: [toAgentId], references: [id], onDelete: Restrict)
+  actor       User?    @relation("AssignmentActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_assignments")
+}
+
+model Attachment {
+  id           String   @id @default(uuid()) @db.Uuid
+  messageId    String?  @map("message_id") @db.Uuid
+  ticketId     String?  @map("ticket_id") @db.Uuid
+  storageKey   String   @unique @map("storage_key")
+  originalName String   @map("original_name")
+  mimeType     String   @map("mime_type") @db.VarChar(80)
+  sizeBytes    Int      @map("size_bytes")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  message      Message? @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  ticket       Ticket?  @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+
+  @@map("attachments")
+}
+
+model AssignmentRotation {
+  id          Int      @id @default(1) @db.SmallInt
+  lastAgentId String?  @map("last_agent_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastAgent   User?    @relation(fields: [lastAgentId], references: [id], onDelete: SetNull)
+
+  @@map("assignment_rotation")
+}
+
+model BotFlow {
+  id                 String           @id @default(uuid()) @db.Uuid
+  name               String           @db.VarChar(120)
+  isActive           Boolean          @default(true) @map("is_active")
+  publishedVersionId String?          @map("published_version_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  versions           BotFlowVersion[] @relation("FlowVersions")
+  publishedVersion   BotFlowVersion?  @relation("PublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+
+  @@map("bot_flows")
+}
+
+model BotFlowVersion {
+  id            String       @id @default(uuid()) @db.Uuid
+  flowId        String       @map("flow_id") @db.Uuid
+  versionNumber Int          @map("version_number")
+  publishedAt   DateTime?    @map("published_at") @db.Timestamptz(6)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  flow          BotFlow      @relation("FlowVersions", fields: [flowId], references: [id], onDelete: Restrict)
+  publishedBy   BotFlow[]    @relation("PublishedVersion")
+  nodes         BotNode[]
+  sessions      BotSession[]
+
+  @@unique([flowId, versionNumber])
+  @@map("bot_flow_versions")
+}
+
+model BotNode {
+  id              String         @id @default(uuid()) @db.Uuid
+  versionId       String         @map("version_id") @db.Uuid
+  nodeType        BotNodeType    @map("node_type")
+  content         String
+  isStart         Boolean        @default(false) @map("is_start")
+  version         BotFlowVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  options         BotOption[]    @relation("SourceNode")
+  incomingOptions BotOption[]    @relation("TargetNode")
+  currentSessions BotSession[]
+
+  @@index([versionId])
+  @@map("bot_nodes")
+}
+
+model BotOption {
+  id         String   @id @default(uuid()) @db.Uuid
+  nodeId     String   @map("node_id") @db.Uuid
+  label      String   @db.VarChar(160)
+  nextNodeId String?  @map("next_node_id") @db.Uuid
+  sortOrder  Int      @default(0) @map("sort_order")
+  node       BotNode  @relation("SourceNode", fields: [nodeId], references: [id], onDelete: Restrict)
+  nextNode   BotNode? @relation("TargetNode", fields: [nextNodeId], references: [id], onDelete: Restrict)
+
+  @@index([nodeId, sortOrder])
+  @@map("bot_options")
+}
+
+model BotSession {
+  id              String         @id @default(uuid()) @db.Uuid
+  conversationId  String         @map("conversation_id") @db.Uuid
+  versionId       String         @map("version_id") @db.Uuid
+  currentNodeId   String?        @map("current_node_id") @db.Uuid
+  invalidAttempts Int            @default(0) @map("invalid_attempts")
+  finishedAt      DateTime?      @map("finished_at") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  conversation    Conversation   @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  version         BotFlowVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  currentNode     BotNode?       @relation(fields: [currentNodeId], references: [id], onDelete: Restrict)
+
+  @@index([conversationId, createdAt])
+  @@map("bot_sessions")
+}
+
+model SlaPolicy {
+  id                   String   @id @default(uuid()) @db.Uuid
+  priority             Priority @unique
+  firstResponseMinutes Int      @map("first_response_minutes")
+  resolutionMinutes    Int      @map("resolution_minutes")
+  isActive             Boolean  @default(true) @map("is_active")
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("sla_policies")
+}
+
+model BusinessHour {
+  id        String   @id @default(uuid()) @db.Uuid
+  weekday   Int      @db.SmallInt
+  startTime DateTime @map("start_time") @db.Time(0)
+  endTime   DateTime @map("end_time") @db.Time(0)
+  isActive  Boolean  @default(true) @map("is_active")
+
+  @@index([weekday, isActive])
+  @@map("business_hours")
+}
+
+model SystemSetting {
+  id        Int      @id @default(1) @db.SmallInt
+  timezone  String   @default("America/Mexico_City") @db.VarChar(80)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("system_settings")
+}
+
+model SlaCycle {
+  id                         String    @id @default(uuid()) @db.Uuid
+  ticketId                   String    @map("ticket_id") @db.Uuid
+  cycleNumber                Int       @map("cycle_number")
+  prioritySnapshot           Priority  @map("priority_snapshot")
+  firstResponseTargetMinutes Int       @map("first_response_target_minutes")
+  resolutionTargetMinutes    Int       @map("resolution_target_minutes")
+  startedAt                  DateTime  @map("started_at") @db.Timestamptz(6)
+  firstRespondedAt           DateTime? @map("first_responded_at") @db.Timestamptz(6)
+  resolvedAt                 DateTime? @map("resolved_at") @db.Timestamptz(6)
+  firstWarningAt             DateTime? @map("first_warning_at") @db.Timestamptz(6)
+  resolutionWarningAt        DateTime? @map("resolution_warning_at") @db.Timestamptz(6)
+  firstBreachedAt            DateTime? @map("first_breached_at") @db.Timestamptz(6)
+  resolutionBreachedAt       DateTime? @map("resolution_breached_at") @db.Timestamptz(6)
+  ticket                     Ticket    @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+
+  @@unique([ticketId, cycleNumber])
+  @@index([resolvedAt, firstBreachedAt, resolutionBreachedAt])
+  @@map("sla_cycles")
+}
+
+model Notification {
+  id              String    @id @default(uuid()) @db.Uuid
+  recipientUserId String    @map("recipient_user_id") @db.Uuid
+  type            String    @db.VarChar(80)
+  ticketId        String?   @map("ticket_id") @db.Uuid
+  body            String
+  readAt          DateTime? @map("read_at") @db.Timestamptz(6)
+  dedupeKey       String?   @unique @map("dedupe_key") @db.VarChar(200)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  recipient       User      @relation(fields: [recipientUserId], references: [id], onDelete: Restrict)
+  ticket          Ticket?   @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+
+  @@index([recipientUserId, readAt, createdAt])
+  @@map("notifications")
+}
+
+model EmailDelivery {
+  id             String         @id @default(uuid()) @db.Uuid
+  recipientEmail String         @map("recipient_email") @db.VarChar(254)
+  templateType   String         @map("template_type") @db.VarChar(80)
+  payload        Json           @db.JsonB
+  status         DeliveryStatus @default(PENDING)
+  attempts       Int            @default(0)
+  lastError      String?        @map("last_error")
+  nextAttemptAt  DateTime?      @map("next_attempt_at") @db.Timestamptz(6)
+  sentAt         DateTime?      @map("sent_at") @db.Timestamptz(6)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, nextAttemptAt])
+  @@map("email_deliveries")
+}
+
+model Product {
+  id           String      @id @default(uuid()) @db.Uuid
+  name         String      @db.VarChar(160)
+  description  String?
+  displayPrice Decimal     @map("display_price") @db.Decimal(12, 2)
+  imagePath    String?     @map("image_path")
+  isActive     Boolean     @default(true) @map("is_active")
+  items        OrderItem[]
+
+  @@map("products")
+}
+
+model Order {
+  id              String      @id @default(uuid()) @db.Uuid
+  code            String      @unique @db.VarChar(24)
+  customerUserId  String      @map("customer_user_id") @db.Uuid
+  simulatedStatus String      @map("simulated_status") @db.VarChar(60)
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  customer        User        @relation(fields: [customerUserId], references: [id], onDelete: Restrict)
+  items           OrderItem[]
+  tickets         Ticket[]
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  orderId   String  @map("order_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  quantity  Int
+  unitPrice Decimal @map("unit_price") @db.Decimal(12, 2)
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@map("order_items")
+}
+
+model KnowledgeArticle {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String   @db.VarChar(200)
+  content   String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("knowledge_articles")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String   @db.VarChar(100)
+  entityType  String   @map("entity_type") @db.VarChar(80)
+  entityId    String?  @map("entity_id") @db.Uuid
+  metadata    Json     @default("{}") @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId, createdAt])
+  @@map("audit_logs")
+}
+
+model SearchIndexJob {
+  id          String         @id @default(uuid()) @db.Uuid
+  entityType  String         @map("entity_type") @db.VarChar(80)
+  entityId    String         @map("entity_id") @db.Uuid
+  operation   IndexOperation
+  status      JobStatus      @default(PENDING)
+  attempts    Int            @default(0)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt DateTime?      @map("processed_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+  @@map("search_index_jobs")
+}

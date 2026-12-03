@@ -1,0 +1,36 @@
+
+# Dependencias
+node_modules/
+
+# Variables de entorno y credenciales
+.env
+.env.*
+!.env.example
+
+# Archivos compilados
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Archivos subidos por usuarios
+storage/uploads/
+
+# Archivos temporales
+tmp/
+temp/
+*.tmp
+
+# Configuración local del editor
+.vscode/
+.idea/
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
+
+# Scripts temporales de recuperación
+reset-admin.cjs
