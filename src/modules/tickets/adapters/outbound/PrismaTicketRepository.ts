@@ -24,31 +24,20 @@ export class PrismaTicketRepository implements TicketRepository {
     });
     
   }
-  
+
 async create(input: CreateTicketInput) {
   return prisma.$transaction(async (tx) => {
     const isManual = input.actorUserId !== undefined;
 
     if (isManual) {
-      const customer = await tx.user.findFirst({
-        where: {
-          id: input.customerId,
-          role: 'CUSTOMER',
-          isActive: true
-        },
-        select: { id: true }
-      });
-
-      if (!customer) {
-        throw new TicketDomainError(404, 'Cliente no disponible');
-      }
+      await this.validateManualCustomer(tx, input.customerId);
     }
 
     const category = await tx.ticketCategory.findUnique({
       where: { id: input.categoryId }
     });
 
-    if (!category || !category.isActive) {
+    if (!category?.isActive) {
       throw new TicketDomainError(404, 'Categoría no disponible');
     }
 
@@ -59,22 +48,7 @@ async create(input: CreateTicketInput) {
       );
     }
 
-    if (input.orderId) {
-      const order = await tx.order.findFirst({
-        where: {
-          id: input.orderId,
-          customerUserId: input.customerId
-        },
-        select: { id: true }
-      });
-
-      if (!order) {
-        throw new TicketDomainError(
-          403,
-          'Pedido no disponible para este cliente'
-        );
-      }
-    }
+    await this.validateOrder(tx, input);
 
     const policy = await tx.slaPolicy.findUnique({
       where: { priority: category.defaultPriority }
@@ -92,7 +66,7 @@ async create(input: CreateTicketInput) {
     }
 
     const code = `AJ-${randomUUID()
-      .replace(/-/g, '')
+      .replaceAll('-', '')
       .slice(0, 16)
       .toUpperCase()}`;
 
@@ -196,7 +170,7 @@ async create(input: CreateTicketInput) {
       where: { id: input.categoryId }
     });
 
-    if (!category || !category.isActive) {
+    if (!category?.isActive) {
       throw new TicketDomainError(404, 'Categoría no disponible');
     }
 
@@ -253,5 +227,47 @@ async create(input: CreateTicketInput) {
         { id: 'asc' }
       ]
     });
+  }
+
+  private async validateManualCustomer(
+  tx: Prisma.TransactionClient,
+  customerId: string
+): Promise<void> {
+  const customer = await tx.user.findFirst({
+    where: {
+      id: customerId,
+      role: 'CUSTOMER',
+      isActive: true
+    },
+    select: { id: true }
+  });
+
+  if (!customer) {
+    throw new TicketDomainError(404, 'Cliente no disponible');
+  }
+}
+
+  private async validateOrder(
+    tx: Prisma.TransactionClient,
+    input: CreateTicketInput
+  ): Promise<void> {
+    if (!input.orderId) {
+      return;
+    }
+
+    const order = await tx.order.findFirst({
+      where: {
+        id: input.orderId,
+        customerUserId: input.customerId
+      },
+      select: { id: true }
+    });
+
+    if (!order) {
+      throw new TicketDomainError(
+        403,
+        'Pedido no disponible para este cliente'
+      );
+    }
   }
 }

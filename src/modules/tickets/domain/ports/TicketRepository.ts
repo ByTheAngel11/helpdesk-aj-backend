@@ -22,11 +22,51 @@ export type DuplicateTicket = {
   createdAt: Date;
 };
 
+export type TicketView = {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  status: DuplicateTicket['status'];
+  priority: DuplicateTicket['priority'];
+  createdAt: Date;
+  updatedAt: Date;
+  assignedAgentId: string | null;
+  orderId: string | null;
+  category: {
+    id: string;
+    name: string;
+  };
+  conversation: {
+    id: string;
+    userId: string | null;
+    attentionState: 'BOT' | 'WAITING_AGENT' | 'HUMAN' | 'FINISHED';
+  } | null;
+};
+
+export type TicketCategoryView = {
+  id: string;
+  name: string;
+  requiresOrder: boolean;
+  defaultPriority: DuplicateTicket['priority'];
+};
+
 export interface TicketRepository {
-  create(input: CreateTicketInput): Promise<unknown>;
-  listCategories(): Promise<unknown>;
-  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<unknown>;
-  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<unknown | null>;
+  create(input: CreateTicketInput): Promise<TicketView>;
+
+  listCategories(): Promise<TicketCategoryView[]>;
+
+  list(
+    userId: string,
+    role: 'ADMIN' | 'AGENT' | 'CUSTOMER'
+  ): Promise<TicketView[]>;
+
+  get(
+    id: string,
+    userId: string,
+    role: 'ADMIN' | 'AGENT' | 'CUSTOMER'
+  ): Promise<TicketView | null>;
+
   findDuplicates(
     input: FindDuplicateTicketsInput
   ): Promise<DuplicateTicket[]>;

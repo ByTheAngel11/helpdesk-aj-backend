@@ -10,26 +10,27 @@ export const ticketRouter = Router();
 const useCases = new TicketUseCases(new PrismaTicketRepository());
 const createLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false });
 const createSchema = z.object({
-  categoryId: z.string().uuid(),
+  categoryId: z.uuid(),
   title: z.string().trim().min(5).max(200),
   description: z.string().trim().min(10).max(5000),
-  orderId: z.string().uuid().optional(),
+  orderId: z.uuid().optional()
 }).strict();
-const idSchema = z.string().uuid();
+
+const idSchema = z.uuid();
 const wrap = (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction) => { Promise.resolve(fn(req, res, next)).catch(next); };
 
 const duplicateSchema = z.object({
-  categoryId: z.string().uuid(),
-  orderId: z.string().uuid().optional()
+  categoryId: z.uuid(),
+  orderId: z.uuid().optional()
 }).strict();
 
 const manualCreateSchema = createSchema.extend({
-  customerId: z.string().uuid()
+  customerId: z.uuid()
 }).strict();
 
 const manualDuplicateSchema = duplicateSchema.extend({
-  customerId: z.string().uuid()
+  customerId: z.uuid()
 }).strict();
 
 // El middleware resuelve la sesión activa en PostgreSQL en cada solicitud.
@@ -41,7 +42,7 @@ ticketRouter.get('/categories', wrap(async (_req, res) => {
 
 ticketRouter.post('/', requireRole('CUSTOMER'), createLimiter, wrap(async (req, res) => {
   const body = createSchema.safeParse(req.body);
-  if (!body.success) { res.status(400).json({ error: 'Datos inválidos', details: body.error.flatten() }); return; }
+  if (!body.success) { res.status(400).json({ error: 'Datos inválidos', details: z.flattenError(body.error) }); return; }
   try {
     const ticket = await useCases.create({ ...body.data, customerId: req.authUser!.id });
     res.status(201).json({ ticket });
@@ -70,7 +71,7 @@ ticketRouter.post(
     if (!body.success) {
       res.status(400).json({
         error: 'Datos inválidos',
-        details: body.error.flatten()
+        details: z.flattenError(body.error)
       });
       return;
     }

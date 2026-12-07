@@ -94,7 +94,7 @@ export const ticketLifecycleService = {
         throw new LifecycleError(409, 'El plazo de 7 días para reabrir expiró');
       }
       const policy = await tx.slaPolicy.findUnique({ where: { priority: ticket.priority } });
-      if (!policy || !policy.isActive) throw new LifecycleError(409, 'No hay política SLA activa');
+      if (!policy?.isActive) throw new LifecycleError(409, 'No hay política SLA activa');
       const last = await tx.slaCycle.findFirst({ where: { ticketId: id }, orderBy: { cycleNumber: 'desc' } });
       const now = new Date();
       await tx.ticket.update({ where: { id }, data: { status: TicketStatus.OPEN, resolutionText: null, resolvedAt: null, assignedAgentId: null } });
@@ -146,7 +146,7 @@ export const ticketLifecycleService = {
         where: { priority }
       });
 
-      if (!policy || !policy.isActive) {
+      if (!policy?.isActive) {
         throw new LifecycleError(409, 'No existe una política SLA activa');
       }
 

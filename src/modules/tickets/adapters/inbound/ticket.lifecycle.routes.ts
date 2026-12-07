@@ -5,10 +5,10 @@ import { ticketLifecycleService, LifecycleError } from '../../application/Ticket
 
 export const ticketLifecycleRouter = Router();
 ticketLifecycleRouter.use(requireAuth);
-const idSchema = z.string().uuid();
+const idSchema = z.uuid();
 const reasonSchema = z.object({ reason: z.string().trim().min(5).max(1000) }).strict();
 const resolutionSchema = z.object({ resolutionText: z.string().trim().min(10).max(5000) }).strict();
-const transferSchema = z.object({ toAgentId: z.string().uuid(), reason: z.string().trim().min(5).max(1000) }).strict();
+const transferSchema = z.object({ toAgentId: z.uuid(), reason: z.string().trim().min(5).max(1000) }).strict();
 const prioritySchema = z.object({
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
 }).strict();
