@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AttentionState, Prisma, TicketStatus } from '@prisma/client';
 import { prisma } from '../../../../infrastructure/database/prisma';
-import type { CreateTicketInput, TicketRepository } from '../../domain/ports/TicketRepository';
+import type { CreateTicketInput, TicketRepository, FindDuplicateTicketsInput, DuplicateTicket } from '../../domain/ports/TicketRepository';
 
 export class TicketDomainError extends Error {
   constructor(public readonly statusCode: number, message: string) { super(message); }
@@ -22,6 +22,7 @@ export class PrismaTicketRepository implements TicketRepository {
       select: { id: true, name: true, requiresOrder: true, defaultPriority: true },
       orderBy: { name: 'asc' }
     });
+    
   }
   async create(input: CreateTicketInput) {
     return prisma.$transaction(async (tx) => {
@@ -78,6 +79,72 @@ export class PrismaTicketRepository implements TicketRepository {
     return prisma.ticket.findFirst({
       where: { id, ...(role === 'CUSTOMER' ? { conversation: { is: { userId } } } : {}) },
       select: ticketView,
+    });
+  }
+
+  async findDuplicates(
+    input: FindDuplicateTicketsInput
+  ): Promise<DuplicateTicket[]> {
+    const category = await prisma.ticketCategory.findUnique({
+      where: { id: input.categoryId }
+    });
+
+    if (!category || !category.isActive) {
+      throw new TicketDomainError(404, 'Categoría no disponible');
+    }
+
+    if (category.requiresOrder && !input.orderId) {
+      throw new TicketDomainError(
+        400,
+        'Esta categoría requiere un pedido'
+      );
+    }
+
+    if (input.orderId) {
+      const order = await prisma.order.findFirst({
+        where: {
+          id: input.orderId,
+          customerUserId: input.customerId
+        },
+        select: { id: true }
+      });
+
+      if (!order) {
+        throw new TicketDomainError(
+          403,
+          'Pedido no disponible para este cliente'
+        );
+      }
+    }
+
+    return prisma.ticket.findMany({
+      where: {
+        categoryId: input.categoryId,
+        orderId: input.orderId ?? null,
+        status: {
+          in: [
+            TicketStatus.OPEN,
+            TicketStatus.IN_PROGRESS
+          ]
+        },
+        conversation: {
+          is: {
+            userId: input.customerId
+          }
+        }
+      },
+      select: {
+        id: true,
+        code: true,
+        title: true,
+        status: true,
+        priority: true,
+        createdAt: true
+      },
+      orderBy: [
+        { createdAt: 'desc' },
+        { id: 'asc' }
+      ]
     });
   }
 }

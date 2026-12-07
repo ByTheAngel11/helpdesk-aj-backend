@@ -19,6 +19,11 @@ const idSchema = z.string().uuid();
 const wrap = (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction) => { Promise.resolve(fn(req, res, next)).catch(next); };
 
+const duplicateSchema = z.object({
+  categoryId: z.string().uuid(),
+  orderId: z.string().uuid().optional()
+}).strict();
+
 // El middleware resuelve la sesión activa en PostgreSQL en cada solicitud.
 ticketRouter.use(requireAuth);
 
@@ -51,6 +56,37 @@ ticketRouter.get('/', wrap(async (req, res) => {
   const { id, role } = req.authUser!;
   res.json({ tickets: await useCases.list(id, role) });
 }));
+
+ticketRouter.get(
+  '/duplicates',
+  requireRole('CUSTOMER'),
+  wrap(async (req, res) => {
+    const query = duplicateSchema.safeParse(req.query);
+
+    if (!query.success) {
+      res.status(400).json({ error: 'Datos inválidos' });
+      return;
+    }
+
+    try {
+      const result = await useCases.findDuplicates({
+        ...query.data,
+        customerId: req.authUser!.id
+      });
+
+      res.json(result);
+    } catch (error) {
+      if (error instanceof TicketDomainError) {
+        res.status(error.statusCode).json({
+          error: error.message
+        });
+        return;
+      }
+
+      throw error;
+    }
+  })
+);
 
 ticketRouter.get('/:id', wrap(async (req, res) => {
   const parsed = idSchema.safeParse(req.params.id);
