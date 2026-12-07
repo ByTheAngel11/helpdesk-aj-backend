@@ -10,14 +10,28 @@ export const ticketRouter = Router();
 const useCases = new TicketUseCases(new PrismaTicketRepository());
 const createLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false });
 const createSchema = z.object({
-  categoryId: z.string().uuid(),
+  categoryId: z.uuid(),
   title: z.string().trim().min(5).max(200),
   description: z.string().trim().min(10).max(5000),
-  orderId: z.string().uuid().optional(),
+  orderId: z.uuid().optional()
 }).strict();
-const idSchema = z.string().uuid();
+
+const idSchema = z.uuid();
 const wrap = (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction) => { Promise.resolve(fn(req, res, next)).catch(next); };
+
+const duplicateSchema = z.object({
+  categoryId: z.uuid(),
+  orderId: z.uuid().optional()
+}).strict();
+
+const manualCreateSchema = createSchema.extend({
+  customerId: z.uuid()
+}).strict();
+
+const manualDuplicateSchema = duplicateSchema.extend({
+  customerId: z.uuid()
+}).strict();
 
 // El middleware resuelve la sesión activa en PostgreSQL en cada solicitud.
 ticketRouter.use(requireAuth);
@@ -28,7 +42,7 @@ ticketRouter.get('/categories', wrap(async (_req, res) => {
 
 ticketRouter.post('/', requireRole('CUSTOMER'), createLimiter, wrap(async (req, res) => {
   const body = createSchema.safeParse(req.body);
-  if (!body.success) { res.status(400).json({ error: 'Datos inválidos', details: body.error.flatten() }); return; }
+  if (!body.success) { res.status(400).json({ error: 'Datos inválidos', details: z.flattenError(body.error) }); return; }
   try {
     const ticket = await useCases.create({ ...body.data, customerId: req.authUser!.id });
     res.status(201).json({ ticket });
@@ -47,10 +61,109 @@ ticketRouter.post('/', requireRole('CUSTOMER'), createLimiter, wrap(async (req, 
   }
 }));
 
+ticketRouter.post(
+  '/manual',
+  requireRole('AGENT', 'ADMIN'),
+  createLimiter,
+  wrap(async (req, res) => {
+    const body = manualCreateSchema.safeParse(req.body);
+
+    if (!body.success) {
+      res.status(400).json({
+        error: 'Datos inválidos',
+        details: z.flattenError(body.error)
+      });
+      return;
+    }
+
+    try {
+      const result = await useCases.createManual({
+        ...body.data,
+        actorUserId: req.authUser!.id
+      });
+
+      res.status(201).json(result);
+    } catch (error) {
+      if (error instanceof TicketDomainError) {
+        res.status(error.statusCode).json({
+          error: error.message
+        });
+        return;
+      }
+
+      throw error;
+    }
+
+    try {
+      await agentService.dispatch();
+    } catch (error) {
+      console.error('Asignación automática pendiente:', error);
+    }
+  })
+);
+
 ticketRouter.get('/', wrap(async (req, res) => {
   const { id, role } = req.authUser!;
   res.json({ tickets: await useCases.list(id, role) });
 }));
+
+ticketRouter.get(
+  '/duplicates',
+  requireRole('CUSTOMER'),
+  wrap(async (req, res) => {
+    const query = duplicateSchema.safeParse(req.query);
+
+    if (!query.success) {
+      res.status(400).json({ error: 'Datos inválidos' });
+      return;
+    }
+
+    try {
+      const result = await useCases.findDuplicates({
+        ...query.data,
+        customerId: req.authUser!.id
+      });
+
+      res.json(result);
+    } catch (error) {
+      if (error instanceof TicketDomainError) {
+        res.status(error.statusCode).json({
+          error: error.message
+        });
+        return;
+      }
+
+      throw error;
+    }
+  })
+);
+
+ticketRouter.get(
+  '/manual/duplicates',
+  requireRole('AGENT', 'ADMIN'),
+  wrap(async (req, res) => {
+    const query = manualDuplicateSchema.safeParse(req.query);
+
+    if (!query.success) {
+      res.status(400).json({ error: 'Datos inválidos' });
+      return;
+    }
+
+    try {
+      const result = await useCases.findDuplicates(query.data);
+      res.json(result);
+    } catch (error) {
+      if (error instanceof TicketDomainError) {
+        res.status(error.statusCode).json({
+          error: error.message
+        });
+        return;
+      }
+
+      throw error;
+    }
+  })
+);
 
 ticketRouter.get('/:id', wrap(async (req, res) => {
   const parsed = idSchema.safeParse(req.params.id);

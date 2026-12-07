@@ -5,10 +5,13 @@ import { ticketLifecycleService, LifecycleError } from '../../application/Ticket
 
 export const ticketLifecycleRouter = Router();
 ticketLifecycleRouter.use(requireAuth);
-const idSchema = z.string().uuid();
+const idSchema = z.uuid();
 const reasonSchema = z.object({ reason: z.string().trim().min(5).max(1000) }).strict();
 const resolutionSchema = z.object({ resolutionText: z.string().trim().min(10).max(5000) }).strict();
-const transferSchema = z.object({ toAgentId: z.string().uuid(), reason: z.string().trim().min(5).max(1000) }).strict();
+const transferSchema = z.object({ toAgentId: z.uuid(), reason: z.string().trim().min(5).max(1000) }).strict();
+const prioritySchema = z.object({
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
+}).strict();
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction) => {
     Promise.resolve(fn(req, res)).catch(error => {
@@ -52,3 +55,30 @@ ticketLifecycleRouter.get('/:id/history', wrap(async (req, res) => {
   const id = idOr400(req, res); if (!id) return;
   res.json({ history: await ticketLifecycleService.history(id, req.authUser!) });
 }));
+
+ticketLifecycleRouter.patch(
+  '/:id/priority',
+  requireRole('AGENT', 'ADMIN'),
+  wrap(async (req, res) => {
+    const id = idOr400(req, res);
+
+    if (!id) {
+      return;
+    }
+
+    const body = prioritySchema.safeParse(req.body);
+
+    if (!body.success) {
+      res.status(400).json({ error: 'Datos inválidos' });
+      return;
+    }
+
+    const ticket = await ticketLifecycleService.changePriority(
+      id,
+      req.authUser!,
+      body.data.priority
+    );
+
+    res.json({ ticket });
+  })
+);

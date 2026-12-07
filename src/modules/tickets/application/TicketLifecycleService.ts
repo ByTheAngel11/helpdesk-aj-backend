@@ -1,4 +1,4 @@
-import { AttentionState, Availability, Prisma, TicketStatus } from '@prisma/client';
+import { AttentionState, Availability, Prisma, Priority, TicketStatus } from '@prisma/client';
 import { prisma } from '../../../infrastructure/database/prisma';
 
 type Actor = { id: string; role: 'ADMIN' | 'AGENT' | 'CUSTOMER' };
@@ -94,7 +94,7 @@ export const ticketLifecycleService = {
         throw new LifecycleError(409, 'El plazo de 7 días para reabrir expiró');
       }
       const policy = await tx.slaPolicy.findUnique({ where: { priority: ticket.priority } });
-      if (!policy || !policy.isActive) throw new LifecycleError(409, 'No hay política SLA activa');
+      if (!policy?.isActive) throw new LifecycleError(409, 'No hay política SLA activa');
       const last = await tx.slaCycle.findFirst({ where: { ticketId: id }, orderBy: { cycleNumber: 'desc' } });
       const now = new Date();
       await tx.ticket.update({ where: { id }, data: { status: TicketStatus.OPEN, resolutionText: null, resolvedAt: null, assignedAgentId: null } });
@@ -105,6 +105,93 @@ export const ticketLifecycleService = {
         resolutionTargetMinutes: policy.resolutionMinutes, startedAt: now,
       } });
       await tx.ticketHistory.create({ data: { ticketId: id, actorUserId: actor.id, eventType: 'REOPENED', details: { reason } } });
+      return current(tx, id);
+    });
+  },
+
+  changePriority(id: string, actor: Actor, priority: Priority) {
+    return locked(async tx => {
+      const ticket = await loadTicket(tx, id);
+
+      if (actor.role !== 'ADMIN') {
+        agentOwns(ticket, actor);
+      }
+
+      if (ticket.status === TicketStatus.RESOLVED) {
+        throw new LifecycleError(
+          409,
+          'No se puede modificar la prioridad de un ticket resuelto'
+        );
+      }
+
+      const cycle = await tx.slaCycle.findFirst({
+        where: {
+          ticketId: id,
+          resolvedAt: null
+        },
+        orderBy: {
+          cycleNumber: 'desc'
+        }
+      });
+
+      if (!cycle) {
+        throw new LifecycleError(409, 'El ticket no tiene un ciclo SLA activo');
+      }
+
+      if (ticket.priority === priority) {
+        return current(tx, id);
+      }
+
+      const policy = await tx.slaPolicy.findUnique({
+        where: { priority }
+      });
+
+      if (!policy?.isActive) {
+        throw new LifecycleError(409, 'No existe una política SLA activa');
+      }
+
+      await tx.ticket.update({
+        where: { id },
+        data: { priority }
+      });
+
+      // Conservar el inicio del ciclo y las mediciones finalizadas.
+      await tx.slaCycle.update({
+        where: { id: cycle.id },
+        data: {
+          prioritySnapshot: priority,
+          firstResponseTargetMinutes: cycle.firstRespondedAt
+            ? cycle.firstResponseTargetMinutes
+            : policy.firstResponseMinutes,
+          resolutionTargetMinutes: policy.resolutionMinutes
+        }
+      });
+
+      const details = {
+        previousPriority: ticket.priority,
+        newPriority: priority,
+        cycleNumber: cycle.cycleNumber
+      };
+
+      await tx.ticketHistory.create({
+        data: {
+          ticketId: id,
+          actorUserId: actor.id,
+          eventType: 'PRIORITY_CHANGED',
+          details
+        }
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor.id,
+          action: 'PRIORITY_CHANGED',
+          entityType: 'TICKET',
+          entityId: id,
+          metadata: details
+        }
+      });
+
       return current(tx, id);
     });
   },
