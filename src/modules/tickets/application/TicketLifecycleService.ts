@@ -49,6 +49,159 @@ async function current(tx: Tx, id: string) {
   return tx.ticket.findUniqueOrThrow({ where: { id }, select: view });
 }
 
+type AssignmentInput = {
+  ticketId: string;
+  actor: Actor;
+  toAgentId: string;
+  reason?: string;
+  administrative: boolean;
+};
+
+async function validateAssignmentTarget(
+  tx: Tx,
+  toAgentId: string,
+  errorStatus: number
+): Promise<void> {
+  const target = await tx.agent.findFirst({
+    where: {
+      userId: toAgentId,
+      availability: Availability.AVAILABLE,
+      user: {
+        isActive: true,
+        role: { in: ['AGENT', 'ADMIN'] }
+      }
+    },
+    select: {
+      capacity: true
+    }
+  });
+
+  if (!target) {
+    throw new LifecycleError(
+      errorStatus,
+      'El agente destino debe estar activo y disponible'
+    );
+  }
+
+  const activeTickets = await tx.ticket.count({
+    where: {
+      assignedAgentId: toAgentId,
+      status: { in: activeStatuses }
+    }
+  });
+
+  if (activeTickets >= Math.min(target.capacity, 5)) {
+    throw new LifecycleError(
+      409,
+      'El agente destino no tiene capacidad'
+    );
+  }
+}
+
+async function changeAssignment(input: AssignmentInput) {
+  return locked(async tx => {
+    const { ticketId, actor, toAgentId, reason, administrative } = input;
+    const ticket = await loadTicket(tx, ticketId);
+
+    if (ticket.status === TicketStatus.RESOLVED) {
+      throw new LifecycleError(
+        409,
+        'No se puede asignar un ticket resuelto'
+      );
+    }
+
+    if (actor.role !== 'ADMIN') {
+      agentOwns(ticket, actor);
+    }
+
+    if (ticket.assignedAgentId === toAgentId) {
+      throw new LifecycleError(
+        409,
+        'El ticket ya pertenece a ese agente'
+      );
+    }
+
+    if (ticket.assignedAgentId && !reason) {
+      throw new LifecycleError(
+        400,
+        'Se requiere un motivo para la reasignación'
+      );
+    }
+
+    await validateAssignmentTarget(
+      tx,
+      toAgentId,
+      administrative ? 409 : 422
+    );
+
+    const isInitialAssignment =
+      administrative && ticket.assignedAgentId === null;
+
+    const eventType = isInitialAssignment
+      ? 'MANUAL_ASSIGNED'
+      : 'TRANSFERRED';
+
+    const details = {
+      fromAgentId: ticket.assignedAgentId,
+      toAgentId,
+      reason: reason ?? null
+    };
+
+    await tx.ticket.update({
+      where: { id: ticketId },
+      data: { assignedAgentId: toAgentId }
+    });
+
+    await tx.conversation.updateMany({
+      where: { ticketId },
+      data: { attentionState: AttentionState.HUMAN }
+    });
+
+    await tx.ticketAssignment.create({
+      data: {
+        ticketId,
+        actorUserId: actor.id,
+        ...details
+      }
+    });
+
+    await tx.ticketHistory.create({
+      data: {
+        ticketId,
+        actorUserId: actor.id,
+        eventType,
+        details
+      }
+    });
+
+    await tx.auditLog.create({
+      data: {
+        actorUserId: actor.id,
+        action: eventType,
+        entityType: 'TICKET',
+        entityId: ticketId,
+        metadata: {
+          ...details,
+          administrative: actor.role === 'ADMIN'
+        }
+      }
+    });
+
+    await tx.notification.create({
+      data: {
+        recipientUserId: toAgentId,
+        ticketId,
+        type: 'TICKET_ASSIGNED',
+        body: isInitialAssignment
+          ? `Tienes asignado el ticket ${ticket.code}`
+          : `Se te transfirió el ticket ${ticket.code}`
+      }
+    });
+
+    return current(tx, ticketId);
+  });
+}
+
 export const ticketLifecycleService = {
   start(id: string, actor: Actor) {
     return locked(async tx => {
@@ -196,26 +349,40 @@ export const ticketLifecycleService = {
     });
   },
 
-  transfer(id: string, actor: Actor, toAgentId: string, reason: string) {
-    return locked(async tx => {
-      const ticket = await loadTicket(tx, id);
-      if (ticket.status === "RESOLVED") {
-        throw new LifecycleError(409, "No se puede transferir un ticket resuelto");
-      }
-      if (actor.role !== 'ADMIN') agentOwns(ticket, actor);
-      if (ticket.assignedAgentId === toAgentId) throw new LifecycleError(409, 'El ticket ya pertenece a ese agente');
-      const target = await tx.agent.findUnique({ where: { userId: toAgentId }, include: { user: { select: { isActive: true, role: true } } } });
-      if (!target || !target.user.isActive || !['AGENT', 'ADMIN'].includes(target.user.role) || target.availability !== Availability.AVAILABLE) {
-        throw new LifecycleError(422, 'El agente destino debe estar activo y AVAILABLE');
-      }
-      const count = await tx.ticket.count({ where: { assignedAgentId: toAgentId, status: { in: activeStatuses } } });
-      if (count >= Math.min(target.capacity, 5)) throw new LifecycleError(409, 'El agente destino no tiene capacidad');
-      await tx.ticket.update({ where: { id }, data: { assignedAgentId: toAgentId } });
-      await tx.conversation.updateMany({ where: { ticketId: id }, data: { attentionState: AttentionState.HUMAN } });
-      await tx.ticketAssignment.create({ data: { ticketId: id, fromAgentId: ticket.assignedAgentId, toAgentId, actorUserId: actor.id, reason } });
-      await tx.ticketHistory.create({ data: { ticketId: id, actorUserId: actor.id, eventType: 'TRANSFERRED', details: { fromAgentId: ticket.assignedAgentId, toAgentId, reason } } });
-      await tx.notification.create({ data: { recipientUserId: toAgentId, ticketId: id, type: 'TICKET_ASSIGNED', body: `Se te transfirió el ticket ${ticket.code}` } });
-      return current(tx, id);
+  transfer(
+    id: string,
+    actor: Actor,
+    toAgentId: string,
+    reason: string
+  ) {
+    return changeAssignment({
+      ticketId: id,
+      actor,
+      toAgentId,
+      reason,
+      administrative: false
+    });
+  },
+
+  assign(
+    id: string,
+    actor: Actor,
+    toAgentId: string,
+    reason?: string
+  ) {
+    if (actor.role !== 'ADMIN') {
+      throw new LifecycleError(
+        403,
+        'Se requieren permisos administrativos'
+      );
+    }
+
+    return changeAssignment({
+      ticketId: id,
+      actor,
+      toAgentId,
+      reason,
+      administrative: true
     });
   },
 
