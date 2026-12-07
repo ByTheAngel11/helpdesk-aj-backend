@@ -4,6 +4,7 @@ export type CreateTicketInput = {
   title: string;
   description: string;
   orderId?: string;
+  actorUserId?: string;
 };
 
 export type FindDuplicateTicketsInput = {

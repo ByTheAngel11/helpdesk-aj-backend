@@ -24,6 +24,14 @@ const duplicateSchema = z.object({
   orderId: z.string().uuid().optional()
 }).strict();
 
+const manualCreateSchema = createSchema.extend({
+  customerId: z.string().uuid()
+}).strict();
+
+const manualDuplicateSchema = duplicateSchema.extend({
+  customerId: z.string().uuid()
+}).strict();
+
 // El middleware resuelve la sesión activa en PostgreSQL en cada solicitud.
 ticketRouter.use(requireAuth);
 
@@ -52,6 +60,47 @@ ticketRouter.post('/', requireRole('CUSTOMER'), createLimiter, wrap(async (req, 
   }
 }));
 
+ticketRouter.post(
+  '/manual',
+  requireRole('AGENT', 'ADMIN'),
+  createLimiter,
+  wrap(async (req, res) => {
+    const body = manualCreateSchema.safeParse(req.body);
+
+    if (!body.success) {
+      res.status(400).json({
+        error: 'Datos inválidos',
+        details: body.error.flatten()
+      });
+      return;
+    }
+
+    try {
+      const result = await useCases.createManual({
+        ...body.data,
+        actorUserId: req.authUser!.id
+      });
+
+      res.status(201).json(result);
+    } catch (error) {
+      if (error instanceof TicketDomainError) {
+        res.status(error.statusCode).json({
+          error: error.message
+        });
+        return;
+      }
+
+      throw error;
+    }
+
+    try {
+      await agentService.dispatch();
+    } catch (error) {
+      console.error('Asignación automática pendiente:', error);
+    }
+  })
+);
+
 ticketRouter.get('/', wrap(async (req, res) => {
   const { id, role } = req.authUser!;
   res.json({ tickets: await useCases.list(id, role) });
@@ -74,6 +123,33 @@ ticketRouter.get(
         customerId: req.authUser!.id
       });
 
+      res.json(result);
+    } catch (error) {
+      if (error instanceof TicketDomainError) {
+        res.status(error.statusCode).json({
+          error: error.message
+        });
+        return;
+      }
+
+      throw error;
+    }
+  })
+);
+
+ticketRouter.get(
+  '/manual/duplicates',
+  requireRole('AGENT', 'ADMIN'),
+  wrap(async (req, res) => {
+    const query = manualDuplicateSchema.safeParse(req.query);
+
+    if (!query.success) {
+      res.status(400).json({ error: 'Datos inválidos' });
+      return;
+    }
+
+    try {
+      const result = await useCases.findDuplicates(query.data);
       res.json(result);
     } catch (error) {
       if (error instanceof TicketDomainError) {

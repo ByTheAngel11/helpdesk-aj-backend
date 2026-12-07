@@ -21,4 +21,21 @@ export class TicketUseCases {
       matches
     };
   }
+
+  async createManual(
+    input: CreateTicketInput & { actorUserId: string }
+  ) {
+    const duplicates = await this.findDuplicates({
+      customerId: input.customerId,
+      categoryId: input.categoryId,
+      orderId: input.orderId
+    });
+
+    const ticket = await this.repository.create(input);
+
+    return {
+      ticket,
+      duplicates
+    };
+  }
 }
