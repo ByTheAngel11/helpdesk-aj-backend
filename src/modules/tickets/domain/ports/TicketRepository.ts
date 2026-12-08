@@ -46,6 +46,16 @@ export type TicketView = {
   resolvedAt: Date | null;
 };
 
+export type EscalateTicketInput = Omit<CreateTicketInput, 'actorUserId'> & {
+  conversationId: string;
+};
+
+export type EscalationResult = {
+  ticket: TicketView;
+  created: boolean;
+  matches: DuplicateTicket[];
+};
+
 export type TicketCategoryView = {
   id: string;
   name: string;
@@ -55,21 +65,9 @@ export type TicketCategoryView = {
 
 export interface TicketRepository {
   create(input: CreateTicketInput): Promise<TicketView>;
-
+  escalate(input: EscalateTicketInput): Promise<EscalationResult>;
   listCategories(): Promise<TicketCategoryView[]>;
-
-  list(
-    userId: string,
-    role: 'ADMIN' | 'AGENT' | 'CUSTOMER'
-  ): Promise<TicketView[]>;
-
-  get(
-    id: string,
-    userId: string,
-    role: 'ADMIN' | 'AGENT' | 'CUSTOMER'
-  ): Promise<TicketView | null>;
-
-  findDuplicates(
-    input: FindDuplicateTicketsInput
-  ): Promise<DuplicateTicket[]>;
+  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<TicketView[]>;
+  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<TicketView | null>;
+  findDuplicates(input: FindDuplicateTicketsInput): Promise<DuplicateTicket[]>;
 }

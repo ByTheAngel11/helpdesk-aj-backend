@@ -1,5 +1,6 @@
 import { Availability, Prisma, TicketStatus, AttentionState } from '@prisma/client';
 import { prisma } from '../../../../infrastructure/database/prisma';
+import { markAgentOffline } from './offline-alerts';
 
 export class AgentError extends Error {
   constructor(public readonly statusCode: number, message: string) { super(message); }
@@ -17,20 +18,74 @@ export class PrismaAgentRepository {
       _count: { _all: true },
     });
     const load = new Map(counts.map(x => [x.assignedAgentId, x._count._all]));
-    return agents.map(a => ({ userId: a.userId, name: a.user.name, email: a.user.email,
-      role: a.user.role, isActive: a.user.isActive, availability: a.availability,
-      capacity: a.capacity, activeTickets: load.get(a.userId) ?? 0 }));
+    return agents.map(agent => {
+      const activeTickets = load.get(agent.userId) ?? 0;
+
+      return {
+        userId: agent.userId,
+        name: agent.user.name,
+        email: agent.user.email,
+        role: agent.user.role,
+        isActive: agent.user.isActive,
+        availability: agent.availability,
+        capacity: agent.capacity,
+        activeTickets,
+        requiresAttention:
+          agent.availability === Availability.OFFLINE &&
+          activeTickets > 0
+      };
+    });
   }
 
   async setAvailability(userId: string, availability: Availability) {
-    const agent = await prisma.agent.findUnique({
-      where: { userId }, include: { user: { select: { isActive: true, role: true } } }
-    });
-    if (!agent || !agent.user.isActive || !['AGENT', 'ADMIN'].includes(agent.user.role)) {
-      throw new AgentError(403, 'No tienes un perfil de agente activo');
+    try {
+      return await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(52314, 1)`;
+
+        const agent = await tx.agent.findUnique({
+          where: { userId },
+          include: {
+            user: {
+              select: {
+                isActive: true,
+                role: true
+              }
+            }
+          }
+        });
+
+        if (!agent?.user.isActive || !['AGENT', 'ADMIN'].includes(agent.user.role)) {
+          throw new AgentError(403, 'No tienes un perfil de agente activo');
+        }
+
+        if (availability === Availability.OFFLINE) {
+          await markAgentOffline(tx, userId);
+        } else if (agent.availability !== availability) {
+          await tx.agent.update({
+            where: { userId },
+            data: { availability }
+          });
+        }
+
+        return tx.agent.findUniqueOrThrow({
+          where: { userId },
+          select: {
+            userId: true,
+            availability: true,
+            capacity: true
+          }
+        });
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: 20000
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+        throw new AgentError(409, 'Conflicto de actualización. Intenta nuevamente');
+      }
+
+      throw error;
     }
-    return prisma.agent.update({ where: { userId }, data: { availability },
-      select: { userId: true, availability: true, capacity: true } });
   }
 
   /** Cola por prioridad y antigüedad. Bloqueo global + SERIALIZABLE evita sobreasignaciones concurrentes. */
