@@ -4,7 +4,9 @@ import {
   type ConversationRepository,
   type ConversationView,
   type MessagePage,
-  type MessagePageInput
+  type MessagePageInput,
+  type SendMessageInput,
+  type SendMessageResult
 } from '../../domain/ports/ConversationRepository';
 
 export class ConversationUseCases {
@@ -33,5 +35,20 @@ export class ConversationUseCases {
 
   getMessages(id: string, actor: ConversationActor, page: MessagePageInput): Promise<MessagePage> {
     return this.repository.getMessages(id, actor, page);
+  }
+
+  sendMessage(id: string, actor: ConversationActor, input: SendMessageInput): Promise<SendMessageResult> {
+    const body = input.body.trim();
+    const clientMessageId = input.clientMessageId.trim();
+
+    if (body.length < 1 || body.length > 5000) {
+      throw new ConversationError(400, 'El mensaje debe contener entre 1 y 5000 caracteres');
+    }
+
+    if (clientMessageId.length < 1 || clientMessageId.length > 100) {
+      throw new ConversationError(400, 'Identificador de mensaje inválido');
+    }
+
+    return this.repository.sendMessage(id, actor, { body, clientMessageId });
   }
 }

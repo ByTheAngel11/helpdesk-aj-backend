@@ -33,6 +33,16 @@ export type MessagePage = {
   nextAfterId: string | null;
 };
 
+export type SendMessageInput = {
+  body: string;
+  clientMessageId: string;
+};
+
+export type SendMessageResult = {
+  message: MessageView;
+  created: boolean;
+};
+
 export class ConversationError extends Error {
   constructor(public readonly statusCode: number, message: string) {
     super(message);
@@ -44,4 +54,5 @@ export interface ConversationRepository {
   list(actor: ConversationActor): Promise<ConversationView[]>;
   get(id: string, actor: ConversationActor): Promise<ConversationView | null>;
   getMessages(id: string, actor: ConversationActor, page: MessagePageInput): Promise<MessagePage>;
+  sendMessage(id: string, actor: ConversationActor, input: SendMessageInput): Promise<SendMessageResult>;
 }

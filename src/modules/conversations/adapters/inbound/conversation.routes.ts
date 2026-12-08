@@ -14,6 +14,11 @@ const messagePageSchema = z.object({
   afterId: z.uuid().optional()
 }).strict();
 
+const sendMessageSchema = z.object({
+  body: z.string().trim().min(1).max(5000),
+  clientMessageId: z.string().trim().min(1).max(100)
+}).strict();
+
 type Handler = (req: Request, res: Response) => Promise<void>;
 
 function wrap(handler: Handler) {
@@ -82,4 +87,20 @@ conversationRouter.get('/:id/messages', wrap(async (req, res) => {
     afterId: query.data.afterId
   });
   res.json(result);
+}));
+
+conversationRouter.post('/:id/messages', wrap(async (req, res) => {
+  const id = idOr400(req, res);
+  if (!id) {
+    return;
+  }
+
+  const body = sendMessageSchema.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: 'Datos inválidos', details: z.flattenError(body.error) });
+    return;
+  }
+
+  const result = await useCases.sendMessage(id, req.authUser!, body.data);
+  res.status(result.created ? 201 : 200).json(result);
 }));
