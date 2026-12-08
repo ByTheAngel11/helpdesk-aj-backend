@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../../infrastructure/database/prisma';
+import { markAgentOffline } from '../../../agents/adapters/outbound/offline-alerts';
 import {
   UserError,
   type UserRepository,
@@ -55,14 +56,14 @@ async function revokeSessionsAndSetOffline(
   now: Date
 ): Promise<void> {
   await tx.authSession.updateMany({
-    where: { userId, revokedAt: null },
+    where: {
+      userId,
+      revokedAt: null
+    },
     data: { revokedAt: now }
   });
 
-  await tx.agent.updateMany({
-    where: { userId },
-    data: { availability: 'OFFLINE' }
-  });
+  await markAgentOffline(tx, userId);
 }
 
 export class PrismaUserRepository implements UserRepository {
