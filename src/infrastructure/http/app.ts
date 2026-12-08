@@ -7,6 +7,8 @@ import { authRouter } from "../../modules/auth/adapters/inbound/auth.routes";
 import { ticketRouter } from "../../modules/tickets/adapters/inbound/ticket.routes";
 import { agentRouter } from "../../modules/agents/adapters/inbound/agent.routes";
 import { ticketLifecycleRouter } from "../../modules/tickets/adapters/inbound/ticket.lifecycle.routes";
+import { categoryRouter } from '../../modules/categories/adapters/inbound/category.routes';
+import { userRouter } from '../../modules/users/adapters/inbound/user.routes';
 
 export const app = express();
 
@@ -23,6 +25,8 @@ app.use("/api/auth", authRouter);
 app.use("/api/tickets", ticketRouter);
 app.use("/api/tickets", ticketLifecycleRouter);
 app.use("/api/agents", agentRouter);
+app.use('/api/categories', categoryRouter);
+app.use('/api/users', userRouter);
 
 app.get("/health", (_req, res) => {
   res.status(200).json({

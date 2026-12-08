@@ -8,11 +8,31 @@ export class TicketDomainError extends Error {
 }
 
 const ticketView = {
-  id: true, code: true, title: true, description: true, status: true,
-  priority: true, createdAt: true, updatedAt: true, assignedAgentId: true,
-  category: { select: { id: true, name: true } },
+  id: true,
+  code: true,
+  title: true,
+  description: true,
+  status: true,
+  priority: true,
+  createdAt: true,
+  updatedAt: true,
+  assignedAgentId: true,
+  resolutionText: true,
+  resolvedAt: true,
+  category: {
+    select: {
+      id: true,
+      name: true
+    }
+  },
   orderId: true,
-  conversation: { select: { id: true, userId: true, attentionState: true } },
+  conversation: {
+    select: {
+      id: true,
+      userId: true,
+      attentionState: true
+    }
+  }
 } satisfies Prisma.TicketSelect;
 
 export class PrismaTicketRepository implements TicketRepository {

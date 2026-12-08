@@ -25,6 +25,11 @@ const idOr400 = (req: Request, res: Response) => {
   return parsed.data;
 };
 
+const assignmentSchema = z.object({
+  toAgentId: z.uuid(),
+  reason: z.string().trim().min(5).max(1000).optional()
+}).strict();
+
 ticketLifecycleRouter.patch('/:id/start', requireRole('AGENT', 'ADMIN'), wrap(async (req, res) => {
   const id = idOr400(req, res); if (!id) return;
   res.json({ ticket: await ticketLifecycleService.start(id, req.authUser!) });
@@ -77,6 +82,34 @@ ticketLifecycleRouter.patch(
       id,
       req.authUser!,
       body.data.priority
+    );
+
+    res.json({ ticket });
+  })
+);
+
+ticketLifecycleRouter.post(
+  '/:id/assign',
+  requireRole('ADMIN'),
+  wrap(async (req, res) => {
+    const id = idOr400(req, res);
+
+    if (!id) {
+      return;
+    }
+
+    const body = assignmentSchema.safeParse(req.body);
+
+    if (!body.success) {
+      res.status(400).json({ error: 'Datos inválidos' });
+      return;
+    }
+
+    const ticket = await ticketLifecycleService.assign(
+      id,
+      req.authUser!,
+      body.data.toAgentId,
+      body.data.reason
     );
 
     res.json({ ticket });
