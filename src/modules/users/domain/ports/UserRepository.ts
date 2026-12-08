@@ -36,6 +36,7 @@ export class UserError extends Error {
 
 export interface UserRepository {
   createAgent(input: CreateAgentInput, actorId: string): Promise<UserView>;
+  setActive(id: string, isActive: boolean, actorId: string): Promise<UserView>;
   list(): Promise<UserView[]>;
   get(id: string): Promise<UserView | null>;
   update(id: string, input: UpdateUserInput, actorId: string): Promise<UserView>;

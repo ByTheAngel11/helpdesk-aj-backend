@@ -20,6 +20,14 @@ export class UserUseCases {
     }, actorId);
   }
 
+  setActive(id: string, isActive: boolean, actorId: string): Promise<UserView> {
+    if (id === actorId && !isActive) {
+      throw new UserError(409, 'No puedes desactivar tu propia cuenta');
+    }
+
+    return this.repository.setActive(id, isActive, actorId);
+  }
+
   list(): Promise<UserView[]> {
     return this.repository.list();
   }

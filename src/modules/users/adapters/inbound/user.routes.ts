@@ -17,6 +17,9 @@ const registerAgentSchema = z.object({
   email: z.string().trim().max(254).pipe(z.email()),
   password: z.string().min(12).max(128)
 }).strict();
+const statusSchema = z.object({
+  isActive: z.boolean()
+}).strict();
 const idSchema = z.uuid();
 
 type Handler = (req: Request, res: Response) => Promise<void>;
@@ -88,5 +91,24 @@ userRouter.patch('/:id', wrap(async (req, res) => {
   }
 
   const user = await useCases.update(id, body.data, req.authUser!.id);
+  res.json({ user });
+}));
+
+userRouter.patch('/:id/status', wrap(async (req, res) => {
+  const id = idOr400(req, res);
+  if (!id) {
+    return;
+  }
+
+  const body = statusSchema.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({
+      error: 'Datos inválidos',
+      details: z.flattenError(body.error)
+    });
+    return;
+  }
+
+  const user = await useCases.setActive(id, body.data.isActive, req.authUser!.id);
   res.json({ user });
 }));

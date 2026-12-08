@@ -27,12 +27,42 @@ async function runMutation<T>(operation: () => Promise<T>): Promise<T> {
       if (error.code === 'P2002') {
         throw new UserError(409, 'Correo no disponible');
       }
+      if (error.code === 'P2034') {
+        throw new UserError(409, 'Conflicto de actualización. Intenta nuevamente');
+      }
       if (error.code === 'P2025') {
         throw new UserError(404, 'Usuario no encontrado');
       }
     }
     throw error;
   }
+}
+
+async function validateAdministrator(tx: Prisma.TransactionClient, actorId: string): Promise<void> {
+  const administrator = await tx.user.findFirst({
+    where: { id: actorId, role: 'ADMIN', isActive: true },
+    select: { id: true }
+  });
+
+  if (!administrator) {
+    throw new UserError(403, 'Se requieren permisos administrativos');
+  }
+}
+
+async function revokeSessionsAndSetOffline(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  now: Date
+): Promise<void> {
+  await tx.authSession.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: now }
+  });
+
+  await tx.agent.updateMany({
+    where: { userId },
+    data: { availability: 'OFFLINE' }
+  });
 }
 
 export class PrismaUserRepository implements UserRepository {
@@ -66,6 +96,53 @@ export class PrismaUserRepository implements UserRepository {
       });
 
       return user;
+    }));
+  }
+
+  setActive(id: string, isActive: boolean, actorId: string): Promise<UserView> {
+    return runMutation(() => prisma.$transaction(async tx => {
+      // Compartir el bloqueo con la asignación de tickets manual y automática.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(52314, 1)`;
+      await validateAdministrator(tx, actorId);
+
+      const previous = await tx.user.findUnique({
+        where: { id },
+        select: userView
+      });
+      if (!previous) {
+        throw new UserError(404, 'Usuario no encontrado');
+      }
+      if (previous.isActive === isActive) {
+        return previous;
+      }
+
+      const now = new Date();
+      const user = await tx.user.update({
+        where: { id },
+        data: {
+          isActive,
+          disabledAt: isActive ? null : now
+        },
+        select: userView
+      });
+
+      // Una cuenta reactivada debe autenticarse de nuevo y comenzar desconectada.
+      await revokeSessionsAndSetOffline(tx, id, now);
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actorId,
+          action: isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+          entityType: 'USER',
+          entityId: id,
+          metadata: { previousIsActive: previous.isActive, isActive }
+        }
+      });
+
+      return user;
+    }, {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: 20000
     }));
   }
 
