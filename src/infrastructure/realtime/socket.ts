@@ -4,6 +4,7 @@ import { requireSocketActor, SocketAuthError } from './socket-auth';
 import { registerConversationRooms } from './conversation-rooms';
 import { registerConversationMessages } from './conversation-messages';
 import { configureMessagePublisher } from './message-publisher';
+import { registerConversationSync } from './conversation-sync';
 
 export function createSocketServer(httpServer: HttpServer): Server {
   const frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:5500';
@@ -38,6 +39,7 @@ export function createSocketServer(httpServer: HttpServer): Server {
   io.on('connection', socket => {
     registerConversationRooms(socket);
     registerConversationMessages(socket);
+    registerConversationSync(socket);
   });
 
   return io;
