@@ -2,6 +2,8 @@ import type { Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
 import { requireSocketActor, SocketAuthError } from './socket-auth';
 import { registerConversationRooms } from './conversation-rooms';
+import { registerConversationMessages } from './conversation-messages';
+import { configureMessagePublisher } from './message-publisher';
 
 export function createSocketServer(httpServer: HttpServer): Server {
   const frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:5500';
@@ -31,8 +33,11 @@ export function createSocketServer(httpServer: HttpServer): Server {
     });
   });
 
+  configureMessagePublisher(io);
+
   io.on('connection', socket => {
     registerConversationRooms(socket);
+    registerConversationMessages(socket);
   });
 
   return io;

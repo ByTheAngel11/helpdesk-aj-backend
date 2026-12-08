@@ -7,6 +7,7 @@ import { PrismaConversationRepository } from '../outbound/PrismaConversationRepo
 import { TicketUseCases } from '../../../tickets/application/use-cases/TicketUseCases';
 import { PrismaTicketRepository, TicketDomainError } from '../../../tickets/adapters/outbound/PrismaTicketRepository';
 import { agentService } from '../../../agents/application/AgentService';
+import { publishConversationMessage } from '../../../../infrastructure/realtime/message-publisher';
 
 export const conversationRouter = Router();
 const useCases = new ConversationUseCases(new PrismaConversationRepository());
@@ -113,6 +114,10 @@ conversationRouter.post('/:id/messages', wrap(async (req, res) => {
   }
 
   const result = await useCases.sendMessage(id, req.authUser!, body.data);
+  if (result.created) {
+    await publishConversationMessage(result.message);
+  }
+
   res.status(result.created ? 201 : 200).json(result);
 }));
 
