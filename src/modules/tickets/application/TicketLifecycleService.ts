@@ -1,5 +1,6 @@
 import { AttentionState, Availability, Prisma, Priority, TicketStatus } from '@prisma/client';
 import { prisma } from '../../../infrastructure/database/prisma';
+import { agentService } from '../../agents/application/AgentService';
 
 type Actor = { id: string; role: 'ADMIN' | 'AGENT' | 'CUSTOMER' };
 
@@ -99,7 +100,7 @@ async function validateAssignmentTarget(
 }
 
 async function changeAssignment(input: AssignmentInput) {
-  return locked(async tx => {
+  const result = await locked(async tx => {
     const { ticketId, actor, toAgentId, reason, administrative } = input;
     const ticket = await loadTicket(tx, ticketId);
 
@@ -198,8 +199,25 @@ async function changeAssignment(input: AssignmentInput) {
       }
     });
 
-    return current(tx, ticketId);
+    return {
+      ticket: await current(tx, ticketId),
+      releasedCapacity: ticket.assignedAgentId !== null
+    };
   });
+
+  if (result.releasedCapacity) {
+    await dispatchPendingTickets();
+  }
+
+  return result.ticket;
+}
+
+async function dispatchPendingTickets(): Promise<void> {
+  try {
+    await agentService.dispatch();
+  } catch (error) {
+    console.error('Asignación automática pendiente:', error);
+  }
 }
 
 export const ticketLifecycleService = {
@@ -215,8 +233,8 @@ export const ticketLifecycleService = {
     });
   },
 
-  resolve(id: string, actor: Actor, resolutionText: string) {
-    return locked(async tx => {
+  async resolve(id: string, actor: Actor, resolutionText: string) {
+    const result = await locked(async tx => {
       const ticket = await loadTicket(tx, id);
       agentOwns(ticket, actor);
       if (ticket.status !== TicketStatus.IN_PROGRESS) throw new LifecycleError(409, 'El ticket debe estar IN_PROGRESS');
@@ -232,10 +250,14 @@ export const ticketLifecycleService = {
       }
       return current(tx, id);
     });
+
+    await dispatchPendingTickets();
+
+    return result;
   },
 
-  reopen(id: string, actor: Actor, reason: string) {
-    return locked(async tx => {
+  async reopen(id: string, actor: Actor, reason: string) {
+    const result = await locked(async tx => {
       const ticket = await loadTicket(tx, id);
       if (actor.role !== 'CUSTOMER' || ticket.conversation?.userId !== actor.id) {
         throw new LifecycleError(404, 'Ticket no encontrado');
@@ -260,6 +282,10 @@ export const ticketLifecycleService = {
       await tx.ticketHistory.create({ data: { ticketId: id, actorUserId: actor.id, eventType: 'REOPENED', details: { reason } } });
       return current(tx, id);
     });
+
+    await dispatchPendingTickets();
+
+    return result;
   },
 
   changePriority(id: string, actor: Actor, priority: Priority) {

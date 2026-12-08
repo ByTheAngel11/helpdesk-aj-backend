@@ -42,6 +42,8 @@ export type TicketView = {
     userId: string | null;
     attentionState: 'BOT' | 'WAITING_AGENT' | 'HUMAN' | 'FINISHED';
   } | null;
+  resolutionText: string | null;
+  resolvedAt: Date | null;
 };
 
 export type TicketCategoryView = {

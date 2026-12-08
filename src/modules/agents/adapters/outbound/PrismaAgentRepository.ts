@@ -5,8 +5,6 @@ export class AgentError extends Error {
   constructor(public readonly statusCode: number, message: string) { super(message); }
 }
 
-const PRIORITY = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 } as const;
-
 export class PrismaAgentRepository {
   async listAgents() {
     const agents = await prisma.agent.findMany({
@@ -61,13 +59,26 @@ export class PrismaAgentRepository {
           for (const c of activeCounts) if (c.assignedAgentId) loads.set(c.assignedAgentId, c._count._all);
 
           const waiting = await tx.ticket.findMany({
-            where: { assignedAgentId: null, status: { in: [TicketStatus.OPEN, TicketStatus.IN_PROGRESS] } },
-            select: { id: true, code: true, priority: true, createdAt: true },
-            orderBy: { createdAt: 'asc' },
-            take: 1000,
+            where: {
+              assignedAgentId: null,
+              status: {
+                in: [TicketStatus.OPEN, TicketStatus.IN_PROGRESS]
+              }
+            },
+            select: {
+              id: true,
+              code: true,
+              priority: true,
+              createdAt: true
+            },
+            orderBy: [
+              { priority: 'desc' },
+              { createdAt: 'asc' },
+              { id: 'asc' }
+            ],
+            take: bounded
           });
-          waiting.sort((a, b) => PRIORITY[a.priority] - PRIORITY[b.priority] || a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
-
+          
           const assigned: Array<{ ticketId: string; code: string; agentId: string }> = [];
           let lastAgentId = rotation.lastAgentId;
           for (const ticket of waiting) {
