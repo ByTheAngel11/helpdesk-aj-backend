@@ -1,0 +1,85 @@
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { requireAuth, requireRole } from '../../../auth/adapters/inbound/auth.routes';
+import { ConversationUseCases } from '../../application/use-cases/ConversationUseCases';
+import { ConversationError } from '../../domain/ports/ConversationRepository';
+import { PrismaConversationRepository } from '../outbound/PrismaConversationRepository';
+
+export const conversationRouter = Router();
+const useCases = new ConversationUseCases(new PrismaConversationRepository());
+const idSchema = z.uuid();
+const createSchema = z.object({}).strict();
+const messagePageSchema = z.object({
+  limit: z.string().regex(/^\d{1,3}$/).transform(Number).pipe(z.number().int().min(1).max(100)).optional(),
+  afterId: z.uuid().optional()
+}).strict();
+
+type Handler = (req: Request, res: Response) => Promise<void>;
+
+function wrap(handler: Handler) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    handler(req, res).catch(error => {
+      if (error instanceof ConversationError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      next(error);
+    });
+  };
+}
+
+function idOr400(req: Request, res: Response): string | null {
+  const parsed = idSchema.safeParse(req.params.id);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'ID inválido' });
+    return null;
+  }
+  return parsed.data;
+}
+
+conversationRouter.use(requireAuth);
+
+conversationRouter.post('/', requireRole('CUSTOMER'), wrap(async (req, res) => {
+  const body = createSchema.safeParse(req.body ?? {});
+  if (!body.success) {
+    res.status(400).json({ error: 'Datos inválidos', details: z.flattenError(body.error) });
+    return;
+  }
+
+  const conversation = await useCases.create(req.authUser!);
+  res.status(201).json({ conversation });
+}));
+
+conversationRouter.get('/', wrap(async (req, res) => {
+  const conversations = await useCases.list(req.authUser!);
+  res.json({ conversations });
+}));
+
+conversationRouter.get('/:id', wrap(async (req, res) => {
+  const id = idOr400(req, res);
+  if (!id) {
+    return;
+  }
+
+  const conversation = await useCases.get(id, req.authUser!);
+  res.json({ conversation });
+}));
+
+conversationRouter.get('/:id/messages', wrap(async (req, res) => {
+  const id = idOr400(req, res);
+  if (!id) {
+    return;
+  }
+
+  const query = messagePageSchema.safeParse(req.query);
+  if (!query.success) {
+    res.status(400).json({ error: 'Datos inválidos', details: z.flattenError(query.error) });
+    return;
+  }
+
+  const result = await useCases.getMessages(id, req.authUser!, {
+    limit: query.data.limit ?? 50,
+    afterId: query.data.afterId
+  });
+  res.json(result);
+}));
