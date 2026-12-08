@@ -1,5 +1,7 @@
 import type { Server as HttpServer } from 'node:http';
-import { Server } from 'socket.io';
+import { Server, type Socket } from 'socket.io';
+import type { ConversationActor } from '../../modules/conversations/domain/ports/ConversationRepository';
+import { AgentPresence } from './agent-presence';
 import { requireSocketActor, SocketAuthError } from './socket-auth';
 import { registerConversationRooms } from './conversation-rooms';
 import { registerConversationMessages } from './conversation-messages';
@@ -20,8 +22,15 @@ export function createSocketServer(httpServer: HttpServer): Server {
     }
   });
 
+  const presence = new AgentPresence();
+  const actors = new WeakMap<Socket, ConversationActor>();
+  httpServer.once('close', () => presence.stop());
+
   io.use((socket, next) => {
-    requireSocketActor(socket).then(() => next()).catch(error => {
+    requireSocketActor(socket).then(actor => {
+      actors.set(socket, actor);
+      next();
+    }).catch(error => {
       const status = error instanceof SocketAuthError ? error.statusCode : 500;
       if (!(error instanceof SocketAuthError)) {
         console.error('Error al autenticar Socket.IO:', error);
@@ -37,6 +46,13 @@ export function createSocketServer(httpServer: HttpServer): Server {
   configureMessagePublisher(io);
 
   io.on('connection', socket => {
+    const actor = actors.get(socket);
+    if (!actor) {
+      socket.disconnect(true);
+      return;
+    }
+
+    presence.track(socket, actor);
     registerConversationRooms(socket);
     registerConversationMessages(socket);
     registerConversationSync(socket);
