@@ -12,6 +12,11 @@ const updateSchema = z.object({
   name: z.string().trim().min(2).max(160).optional(),
   email: z.string().trim().max(254).pipe(z.email()).optional()
 }).strict();
+const registerAgentSchema = z.object({
+  name: z.string().trim().min(2).max(160),
+  email: z.string().trim().max(254).pipe(z.email()),
+  password: z.string().min(12).max(128)
+}).strict();
 const idSchema = z.uuid();
 
 type Handler = (req: Request, res: Response) => Promise<void>;
@@ -41,6 +46,20 @@ userRouter.use(requireAuth, requireRole('ADMIN'));
 
 userRouter.get('/', wrap(async (_req, res) => {
   res.json({ users: await useCases.list() });
+}));
+
+userRouter.post('/agents', wrap(async (req, res) => {
+  const body = registerAgentSchema.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({
+      error: 'Datos inválidos',
+      details: z.flattenError(body.error)
+    });
+    return;
+  }
+
+  const user = await useCases.registerAgent(body.data, req.authUser!.id);
+  res.status(201).json({ user });
 }));
 
 userRouter.get('/:id', wrap(async (req, res) => {

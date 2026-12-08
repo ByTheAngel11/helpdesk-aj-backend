@@ -4,7 +4,8 @@ import {
   UserError,
   type UserRepository,
   type UserView,
-  type UpdateUserInput
+  type UpdateUserInput,
+  type CreateAgentInput
 } from '../../domain/ports/UserRepository';
 
 const userView = {
@@ -35,6 +36,39 @@ async function runMutation<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 export class PrismaUserRepository implements UserRepository {
+  createAgent(input: CreateAgentInput, actorId: string): Promise<UserView> {
+    return runMutation(() => prisma.$transaction(async tx => {
+      const user = await tx.user.create({
+        data: {
+          ...input,
+          role: 'AGENT',
+          isActive: true
+        },
+        select: userView
+      });
+
+      await tx.agent.create({
+        data: {
+          userId: user.id,
+          availability: 'OFFLINE',
+          capacity: 5
+        }
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actorId,
+          action: 'AGENT_CREATED',
+          entityType: 'USER',
+          entityId: user.id,
+          metadata: { role: 'AGENT' }
+        }
+      });
+
+      return user;
+    }));
+  }
+
   list(): Promise<UserView[]> {
     return prisma.user.findMany({
       select: userView,

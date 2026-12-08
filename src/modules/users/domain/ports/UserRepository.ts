@@ -16,6 +16,18 @@ export type UpdateUserInput = {
   email?: string;
 };
 
+export type RegisterAgentInput = {
+  name: string;
+  email: string;
+  password: string;
+};
+
+export type CreateAgentInput = {
+  name: string;
+  email: string;
+  passwordHash: string;
+};
+
 export class UserError extends Error {
   constructor(public readonly statusCode: number, message: string) {
     super(message);
@@ -23,6 +35,7 @@ export class UserError extends Error {
 }
 
 export interface UserRepository {
+  createAgent(input: CreateAgentInput, actorId: string): Promise<UserView>;
   list(): Promise<UserView[]>;
   get(id: string): Promise<UserView | null>;
   update(id: string, input: UpdateUserInput, actorId: string): Promise<UserView>;
