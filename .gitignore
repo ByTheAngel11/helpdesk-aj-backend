@@ -37,3 +37,6 @@ reset-admin.cjs
 
 # Pruebas manuales con credenciales locales
 tests/manual/core.http
+
+# Entorno de pruebas
+.env.test
