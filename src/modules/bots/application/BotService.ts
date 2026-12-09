@@ -58,25 +58,42 @@ export class BotService {
   }
 
   async getState(
-    conversationId: string,
-    customerId: string
-  ) {
-    const session = await this.sessions.findActiveSession(
-      conversationId,
-      customerId
-    );
+  conversationId: string,
+  customerId: string
+) {
+  const session = await this.sessions.findActiveSession(
+    conversationId,
+    customerId
+  );
 
-    if (!session) {
-      throw new BotSessionError(
-        404,
-        'No existe una sesión activa del bot'
-      );
-    }
-
+  if (session) {
     const node = await this.getCurrentNode(session);
 
-    return this.buildResponse(session, node);
+    return {
+      ...this.buildResponse(session, node),
+      requiresEscalation: false
+    };
   }
+
+  const pending = await this.sessions.findPendingEscalation(
+    conversationId,
+    customerId
+  );
+
+  if (pending) {
+    return {
+      ...this.buildResponse(pending, null),
+      action: 'HANDOFF',
+      message: 'Completa tu solicitud de atención humana.',
+      requiresEscalation: true
+    };
+  }
+
+  throw new BotSessionError(
+    404,
+    'No existe una sesión disponible del bot'
+  );
+}
 
   async respond(
     conversationId: string,

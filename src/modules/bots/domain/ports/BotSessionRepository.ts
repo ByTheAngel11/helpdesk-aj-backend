@@ -46,4 +46,9 @@ export interface BotSessionRepository {
   saveResult(
     input: SaveBotResultInput
   ): Promise<BotSessionState>;
+
+  findPendingEscalation(
+    conversationId: string,
+    customerId: string
+    ): Promise<BotSessionState | null>;
 }

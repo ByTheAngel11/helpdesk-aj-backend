@@ -257,4 +257,24 @@ export class PrismaBotSessionRepository
       return updated;
     });
   }
+
+  async findPendingEscalation(
+  conversationId: string,
+  customerId: string
+): Promise<BotSessionState | null> {
+  return prisma.botSession.findFirst({
+    where: {
+      conversationId,
+      finishedAt: { not: null },
+      conversation: {
+        userId: customerId,
+        attentionState: 'BOT',
+        ticketId: null
+      }
+    },
+    orderBy: {
+      createdAt: 'desc'
+    }
+  });
+}
 }
