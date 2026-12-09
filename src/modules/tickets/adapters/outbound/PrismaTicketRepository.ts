@@ -91,15 +91,19 @@ function duplicateTickets(tx: Tx, input: FindDuplicateTicketsInput): Promise<Dup
   });
 }
 
-async function loadPolicy(tx: Tx, priority: DuplicateTicket['priority'], mode: CreationMode) {
-  const policy = await tx.slaPolicy.findUnique({ where: { priority } });
+async function loadPolicy(
+  tx: Tx,
+  priority: DuplicateTicket['priority']
+) {
+  const policy = await tx.slaPolicy.findUnique({
+    where: { priority }
+  });
 
-  if (!policy) {
-    throw new TicketDomainError(mode === 'customer_api' ? 500 : 409, 'Falta configurar la política SLA');
-  }
-
-  if (mode !== 'customer_api' && !policy.isActive) {
-    throw new TicketDomainError(409, 'No existe una política SLA activa');
+  if (!policy?.isActive) {
+    throw new TicketDomainError(
+      409,
+      'No existe una política SLA activa'
+    );
   }
 
   return policy;
@@ -166,7 +170,7 @@ async function createTicketRecord(
   conversationId?: string
 ): Promise<TicketView> {
   const category = await validateCategory(tx, input, mode === 'customer_api' ? 422 : 400);
-  const policy = await loadPolicy(tx, category.defaultPriority, mode);
+  const policy = await loadPolicy(tx, category.defaultPriority);
   const code = `AJ-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
   const ticket = await tx.ticket.create({
     data: {

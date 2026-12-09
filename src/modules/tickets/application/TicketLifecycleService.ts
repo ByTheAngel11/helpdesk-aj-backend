@@ -229,6 +229,18 @@ export const ticketLifecycleService = {
       await tx.ticket.update({ where: { id }, data: { status: TicketStatus.IN_PROGRESS } });
       await tx.conversation.updateMany({ where: { ticketId: id }, data: { attentionState: AttentionState.HUMAN } });
       await tx.ticketHistory.create({ data: { ticketId: id, actorUserId: actor.id, eventType: 'STARTED', details: {} } });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor.id,
+          action: 'STARTED',
+          entityType: 'TICKET',
+          entityId: id,
+          metadata: {
+            previousStatus: TicketStatus.OPEN,
+            newStatus: TicketStatus.IN_PROGRESS
+          }
+        }
+      });
       return current(tx, id);
     });
   },
@@ -245,6 +257,18 @@ export const ticketLifecycleService = {
       await tx.slaCycle.update({ where: { id: cycle.id }, data: { resolvedAt: now } });
       await tx.conversation.updateMany({ where: { ticketId: id }, data: { attentionState: AttentionState.FINISHED } });
       await tx.ticketHistory.create({ data: { ticketId: id, actorUserId: actor.id, eventType: 'RESOLVED', details: { resolutionText } } });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor.id,
+          action: 'RESOLVED',
+          entityType: 'TICKET',
+          entityId: id,
+          metadata: {
+            previousStatus: TicketStatus.IN_PROGRESS,
+            newStatus: TicketStatus.RESOLVED
+          }
+        }
+      });
       if (ticket.conversation?.userId) {
         await tx.notification.create({ data: { recipientUserId: ticket.conversation.userId, ticketId: id, type: 'TICKET_RESOLVED', body: `Tu ticket ${ticket.code} fue resuelto` } });
       }
@@ -280,6 +304,19 @@ export const ticketLifecycleService = {
         resolutionTargetMinutes: policy.resolutionMinutes, startedAt: now,
       } });
       await tx.ticketHistory.create({ data: { ticketId: id, actorUserId: actor.id, eventType: 'REOPENED', details: { reason } } });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor.id,
+          action: 'REOPENED',
+          entityType: 'TICKET',
+          entityId: id,
+          metadata: {
+            previousStatus: TicketStatus.RESOLVED,
+            newStatus: TicketStatus.OPEN,
+            cycleNumber: (last?.cycleNumber ?? 0) + 1
+          }
+        }
+      });
       return current(tx, id);
     });
 
