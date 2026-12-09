@@ -1,0 +1,192 @@
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { BotEngine } from '../../src/modules/bots/domain/BotEngine';
+import type { BotNode } from '../../src/modules/bots/domain/BotTypes';
+
+const engine = new BotEngine();
+
+const choiceNode: BotNode = {
+  id: 'node-1',
+  versionId: 'version-1',
+  nodeType: 'CHOICE',
+  content: 'Selecciona una opción',
+  options: [
+    {
+      id: 'option-1',
+      label: 'Continuar',
+      nextNodeId: 'node-2',
+      sortOrder: 1
+    },
+    {
+      id: 'option-2',
+      label: 'Finalizar',
+      nextNodeId: null,
+      sortOrder: 2
+    }
+  ]
+};
+
+test('01. Procesar una opción válida', () => {
+  const result = engine.process(
+    choiceNode,
+    { optionId: 'option-1' },
+    0
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.nextNodeId, 'node-2');
+  assert.equal(result.invalidAttempts, 0);
+});
+
+test('02. Rechazar una opción inválida', () => {
+  const result = engine.process(
+    choiceNode,
+    { optionId: 'invalid-option' },
+    0
+  );
+
+  assert.equal(result.action, 'INVALID_INPUT');
+  assert.equal(result.nextNodeId, choiceNode.id);
+  assert.equal(result.invalidAttempts, 1);
+});
+
+test('03. Ofrecer agente después de dos intentos inválidos', () => {
+  const result = engine.process(
+    choiceNode,
+    { optionId: 'invalid-option' },
+    1
+  );
+
+  assert.equal(result.action, 'OFFER_AGENT');
+  assert.equal(result.invalidAttempts, 2);
+  assert.equal(result.nextNodeId, choiceNode.id);
+});
+
+test('04. Reiniciar intentos después de una respuesta válida', () => {
+  const result = engine.process(
+    choiceNode,
+    { optionId: 'option-1' },
+    2
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.invalidAttempts, 0);
+});
+
+test('05. Solicitar atención humana', () => {
+  const result = engine.process(
+    choiceNode,
+    { requestAgent: true },
+    0
+  );
+
+  assert.equal(result.action, 'HANDOFF');
+  assert.equal(result.nextNodeId, null);
+});
+
+test('06. Finalizar mediante una opción sin destino', () => {
+  const result = engine.process(
+    choiceNode,
+    { optionId: 'option-2' },
+    0
+  );
+
+  assert.equal(result.action, 'FINISH');
+  assert.equal(result.nextNodeId, null);
+});
+
+test('07. Procesar un nodo MESSAGE', () => {
+  const node: BotNode = {
+    ...choiceNode,
+    nodeType: 'MESSAGE'
+  };
+
+  const result = engine.process(
+    node,
+    { optionId: 'option-1' },
+    0
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.nextNodeId, 'node-2');
+});
+
+const textNode: BotNode = {
+  ...choiceNode,
+  nodeType: 'TEXT_INPUT',
+  content: 'Describe tu solicitud',
+  options: [choiceNode.options[0]]
+};
+
+test('08. Procesar una entrada de texto válida', () => {
+  const result = engine.process(
+    textNode,
+    { text: 'Necesito ayuda con mi pedido' },
+    0
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.nextNodeId, 'node-2');
+});
+
+test('09. Rechazar una entrada de texto vacía', () => {
+  const result = engine.process(
+    textNode,
+    { text: '   ' },
+    0
+  );
+
+  assert.equal(result.action, 'INVALID_INPUT');
+  assert.equal(result.invalidAttempts, 1);
+});
+
+test('10. Rechazar texto que supera el límite permitido', () => {
+  const result = engine.process(
+    textNode,
+    { text: 'a'.repeat(1001) },
+    0
+  );
+
+  assert.equal(result.action, 'INVALID_INPUT');
+});
+
+test('11. Procesar un nodo END', () => {
+  const node: BotNode = {
+    ...choiceNode,
+    nodeType: 'END',
+    content: 'Gracias por contactarnos',
+    options: []
+  };
+
+  const result = engine.process(node, {}, 0);
+
+  assert.equal(result.action, 'FINISH');
+  assert.equal(result.message, node.content);
+  assert.equal(result.nextNodeId, null);
+});
+
+test('12. Procesar un nodo HANDOFF', () => {
+  const node: BotNode = {
+    ...choiceNode,
+    nodeType: 'HANDOFF',
+    options: []
+  };
+
+  const result = engine.process(node, {}, 0);
+
+  assert.equal(result.action, 'HANDOFF');
+  assert.equal(result.nextNodeId, null);
+});
+
+test('13. Rechazar un nodo TEXT_INPUT mal configurado', () => {
+  const node: BotNode = {
+    ...textNode,
+    options: []
+  };
+
+  assert.throws(
+    () => engine.process(node, { text: 'Respuesta' }, 0),
+    /único destino/
+  );
+});

@@ -12,7 +12,8 @@
     "build": "tsc",
     "start": "node dist/main.js",
     "db:studio": "prisma studio",
-    "test": "tsx tests/setup/run-tests.ts"
+    "test": "tsx tests/setup/run-tests.ts",
+    "test:unit": "tsx --test tests/unit/BotEngine.test.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
