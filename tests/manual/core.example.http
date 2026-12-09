@@ -1,0 +1,140 @@
+
+@baseUrl = http://localhost:3000
+@customerPassword = contraseña del cliente
+@agentPassword = contraseña del agente
+@adminPassword = contraseña del admin
+@ticketId = id_ticket_generado
+@categoryId = id_de_categoria
+
+### 01. Estado del servidor - 200
+GET {{baseUrl}}/health
+
+### 02. Iniciar sesión como cliente - 200
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "cliente@helpdeskaj.test",
+  "password": "{{customerPassword}}"
+}
+
+### 03. Consultar sesión - 200
+GET {{baseUrl}}/api/auth/me
+
+### 04. Consultar categorías - 200
+GET {{baseUrl}}/api/tickets/categories
+
+### 05. Crear ticket - 201
+POST {{baseUrl}}/api/tickets
+Content-Type: application/json
+
+{
+  "categoryId": "{{categoryId}}",
+  "title": "Prueba de consolidación",
+  "description": "Ticket para comprobar el funcionamiento del sistema."
+}
+
+### 06. Consultar tickets del cliente - 200
+GET {{baseUrl}}/api/tickets
+
+### 07. Consultar detalle - 200
+GET {{baseUrl}}/api/tickets/{{ticketId}}
+
+### 08. Cerrar sesión - 204
+POST {{baseUrl}}/api/auth/logout
+
+### 09. Iniciar sesión como agente - 200
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "agente@helpdeskaj.test",
+  "password": "{{agentPassword}}"
+}
+
+### 10. Cambiar disponibilidad - 200
+PATCH {{baseUrl}}/api/agents/me/availability
+Content-Type: application/json
+
+{
+  "availability": "AVAILABLE"
+}
+
+### 11. Consultar tickets - 200
+GET {{baseUrl}}/api/tickets
+
+### 12. Iniciar atención - 200
+PATCH {{baseUrl}}/api/tickets/{{ticketId}}/start
+
+### 13. Resolver ticket - 200
+PATCH {{baseUrl}}/api/tickets/{{ticketId}}/resolve
+Content-Type: application/json
+
+{
+  "resolutionText": "Se comprobó correctamente el ciclo de atención."
+}
+
+### 14. Consultar historial - 200
+GET {{baseUrl}}/api/tickets/{{ticketId}}/history
+
+### 15. Cerrar sesión - 204
+POST {{baseUrl}}/api/auth/logout
+
+### 16. Iniciar sesión como cliente - 200
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "cliente@helpdeskaj.test",
+  "password": "{{customerPassword}}"
+}
+
+### 17. Reabrir ticket - 200
+PATCH {{baseUrl}}/api/tickets/{{ticketId}}/reopen
+Content-Type: application/json
+
+{
+  "reason": "Comprobación del proceso de reapertura."
+}
+
+### 18. Consultar ticket reabierto - 200
+GET {{baseUrl}}/api/tickets/{{ticketId}}
+
+### 19. Cerrar sesión - 204
+POST {{baseUrl}}/api/auth/logout
+
+### 20. Iniciar sesión como administrador - 200
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@helpdeskaj.test",
+  "password": "{{adminPassword}}"
+}
+
+### 21. Consultar agentes - 200
+GET {{baseUrl}}/api/agents
+
+### 22. Consultar usuarios - 200
+GET {{baseUrl}}/api/users
+
+### 23. Consultar categorías administrativas - 200
+GET {{baseUrl}}/api/categories
+
+### 24. Procesar cola de asignación - 200
+POST {{baseUrl}}/api/agents/dispatch
+Content-Type: application/json
+
+{}
+
+### 25. Consultar todos los tickets - 200
+GET {{baseUrl}}/api/tickets
+
+### 26. Ruta inexistente - 404
+GET {{baseUrl}}/api/ruta-inexistente
+
+### 27. JSON inválido - 400
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{"email":

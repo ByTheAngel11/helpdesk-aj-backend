@@ -10,6 +10,7 @@ import { ticketLifecycleRouter } from "../../modules/tickets/adapters/inbound/ti
 import { categoryRouter } from '../../modules/categories/adapters/inbound/category.routes';
 import { userRouter } from '../../modules/users/adapters/inbound/user.routes';
 import { conversationRouter } from '../../modules/conversations/adapters/inbound/conversation.routes';
+import { errorHandler } from './error-handler';
 
 export const app = express();
 
@@ -36,3 +37,11 @@ app.get("/health", (_req, res) => {
     service: "helpdesk-aj-backend"
   });
 });
+
+app.use((_req, res) => {
+  res.status(404).json({
+    error: 'Ruta no encontrada'
+  });
+});
+
+app.use(errorHandler);
