@@ -11,6 +11,7 @@ import { categoryRouter } from '../../modules/categories/adapters/inbound/catego
 import { userRouter } from '../../modules/users/adapters/inbound/user.routes';
 import { conversationRouter } from '../../modules/conversations/adapters/inbound/conversation.routes';
 import { errorHandler } from './error-handler';
+import { botRouter } from '../../modules/bots/adapters/inbound/bot.routes';
 
 export const app = express();
 
@@ -30,6 +31,7 @@ app.use("/api/agents", agentRouter);
 app.use('/api/categories', categoryRouter);
 app.use('/api/users', userRouter);
 app.use('/api/conversations', conversationRouter);
+app.use('/api/bot', botRouter);
 
 app.get("/health", (_req, res) => {
   res.status(200).json({
