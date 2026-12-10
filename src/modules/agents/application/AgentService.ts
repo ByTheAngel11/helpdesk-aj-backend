@@ -11,6 +11,10 @@ import {
   publishNotificationUpdates
 } from '../../../infrastructure/realtime/notification-updates';
 
+import {
+  publishAgentUpdates
+} from '../../../infrastructure/realtime/agent-updates';
+
 const repository = new PrismaAgentRepository();
 
 export const agentService = {
@@ -19,10 +23,19 @@ export const agentService = {
   getAvailability: (userId: string) =>
     repository.getAvailability(userId),
 
-  changeAvailability: (
+  async changeAvailability(
     userId: string,
     value: Availability
-  ) => repository.setAvailability(userId, value),
+  ) {
+    const agent = await repository.setAvailability(
+      userId,
+      value
+    );
+
+    await publishAgentUpdates(userId);
+
+    return agent;
+  },
 
   async dispatch(limit?: number) {
     const result = await repository.dispatch(limit);

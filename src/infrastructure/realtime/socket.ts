@@ -9,6 +9,7 @@ import { configureMessagePublisher } from './message-publisher';
 import { registerConversationSync } from './conversation-sync';
 import { configureConversationUpdates } from './conversation-updates';
 import { configureNotificationUpdates } from './notification-updates';
+import { configureAgentUpdates } from './agent-updates';
 
 export function createSocketServer(httpServer: HttpServer): Server {
   const frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:5500';
@@ -48,6 +49,7 @@ export function createSocketServer(httpServer: HttpServer): Server {
   configureMessagePublisher(io);
   configureConversationUpdates(io);
   configureNotificationUpdates(io);
+  configureAgentUpdates(io);
 
   io.on('connection', socket => {
     const actor = actors.get(socket);
