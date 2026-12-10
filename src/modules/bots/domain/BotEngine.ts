@@ -44,6 +44,14 @@ export class BotEngine {
       ? node.options.find(item => item.id === input.optionId)
       : this.findOptionByText(node, input.text);
 
+    if (!input.optionId && input.text) {
+      const response = this.processCommonMessage(node, input.text);
+
+      if (response) {
+        return response;
+      }
+    }
+
     if (!option) {
       return this.invalid(node, invalidAttempts);
     }
@@ -90,10 +98,16 @@ export class BotEngine {
   ): BotResult {
     const attempts = invalidAttempts + 1;
 
+    const options = node.options
+      .map(option => option.label)
+      .join(', ');
+
     if (attempts >= 2) {
       return {
         action: 'OFFER_AGENT',
-        message: 'No pude reconocer tu respuesta. ¿Deseas hablar con un agente?',
+        message:
+          'Todavía no logro identificar tu consulta. ' +
+          'Puedes seleccionar una opción o solicitar atención humana.',
         nextNodeId: node.id,
         invalidAttempts: attempts
       };
@@ -101,18 +115,11 @@ export class BotEngine {
 
     return {
       action: 'INVALID_INPUT',
-      message: 'No reconocí tu respuesta. Inténtalo nuevamente.',
+      message:
+        'No logré identificar tu consulta. ' +
+        `Puedo ayudarte con: ${options}.`,
       nextNodeId: node.id,
       invalidAttempts: attempts
-    };
-  }
-
-  private finish(message: string): BotResult {
-    return {
-      action: 'FINISH',
-      message,
-      nextNodeId: null,
-      invalidAttempts: 0
     };
   }
 
@@ -184,7 +191,19 @@ export class BotEngine {
       ],
       'volver al menu': [
         'menu', 'regresar', 'otra consulta'
-      ]
+      ],
+      'consultar horarios': [
+        'horario',
+        'horarios',
+        'a que hora atienden',
+        'cuando atienden'
+      ],
+      'consultar seguimiento': [
+        'mis tickets',
+        'mis solicitudes',
+        'estado de mi ticket',
+        'seguimiento de solicitud'
+      ],
     };
 
     const matches = node.options.filter(option => {
@@ -199,5 +218,69 @@ export class BotEngine {
     return matches.length === 1
       ? matches[0]
       : undefined;
+  }
+
+  private processCommonMessage(
+    node: BotNode,
+    value: string
+  ): BotResult | undefined {
+    const text = this.normalizeText(value);
+
+    const greetings = [
+      'hola',
+      'buen dia',
+      'buenos dias',
+      'buenas tardes',
+      'buenas noches',
+      'buenas'
+    ];
+
+    const thanks = [
+      'gracias',
+      'muchas gracias',
+      'perfecto',
+      'muy amable'
+    ];
+
+    const farewells = [
+      'adios',
+      'hasta luego',
+      'eso es todo',
+      'ya no necesito ayuda'
+    ];
+
+    let message: string;
+
+    if (greetings.includes(text)) {
+      message = '¡Hola! Estoy aquí para ayudarte.';
+    } else if (thanks.includes(text)) {
+      message = '¡Con mucho gusto! ¿Necesitas ayuda adicional?';
+    } else if (farewells.includes(text)) {
+      return this.finish(
+        'Gracias por utilizar Helpdesk AJ. ¡Hasta pronto!'
+      );
+    } else {
+      return undefined;
+    }
+
+    const options = node.options
+      .map(option => option.label)
+      .join(', ');
+
+    return {
+      action: 'INVALID_INPUT',
+      message: `${message}\nOpciones disponibles: ${options}.`,
+      nextNodeId: node.id,
+      invalidAttempts: 0
+    };
+  }
+
+  private finish(message: string): BotResult {
+    return {
+      action: 'FINISH',
+      message,
+      nextNodeId: null,
+      invalidAttempts: 0
+    };
   }
 }
