@@ -240,3 +240,137 @@ test('16. Reject an unknown message', () => {
 
   assert.equal(result.action, 'INVALID_INPUT');
 });
+
+const intentNode: BotNode = {
+  ...choiceNode,
+  content: '¿En qué podemos ayudarte?',
+  options: [
+    {
+      id: 'status',
+      label: 'Consultar estado del pedido',
+      nextNodeId: 'status-node',
+      sortOrder: 1
+    },
+    {
+      id: 'delay',
+      label: 'Pedido retrasado',
+      nextNodeId: 'delay-node',
+      sortOrder: 2
+    },
+    {
+      id: 'cancel',
+      label: 'Cancelar pedido',
+      nextNodeId: 'cancel-node',
+      sortOrder: 3
+    },
+    {
+      id: 'return',
+      label: 'Solicitar devolución',
+      nextNodeId: 'return-node',
+      sortOrder: 4
+    },
+    {
+      id: 'warranty',
+      label: 'Consultar garantía',
+      nextNodeId: 'warranty-node',
+      sortOrder: 5
+    },
+    {
+      id: 'damaged',
+      label: 'Producto defectuoso',
+      nextNodeId: 'damaged-node',
+      sortOrder: 6
+    },
+    {
+      id: 'wrong',
+      label: 'Producto incorrecto',
+      nextNodeId: 'wrong-node',
+      sortOrder: 7
+    }
+  ]
+};
+
+const intentCases: Array<[string, string]> = [
+  ['¿Dónde está mi pedido?', 'status-node'],
+  ['Mi pedido todavía no ha llegado', 'delay-node'],
+  ['Quiero cancelar mi pedido', 'cancel-node'],
+  ['Quiero devolver mi compra', 'return-node'],
+  ['Necesito consultar mi garantía', 'warranty-node'],
+  ['Mi producto no funciona', 'damaged-node'],
+  ['No es lo que pedí', 'wrong-node']
+];
+
+for (const [message, expected] of intentCases) {
+  test(`Dirige la intención a ${expected}`, () => {
+    const result = engine.process(
+      intentNode,
+      { text: message },
+      0
+    );
+
+    assert.equal(result.action, 'CONTINUE');
+    assert.equal(result.nextNodeId, expected);
+  });
+}
+
+test('Permite solicitar un agente desde cualquier pregunta', () => {
+  const result = engine.process(
+    intentNode,
+    { text: 'Quiero hablar con un agente' },
+    0
+  );
+
+  assert.equal(result.action, 'HANDOFF');
+});
+
+test('Permite solicitar un agente desde un nodo de texto', () => {
+  const result = engine.process(
+    textNode,
+    { text: 'Necesito un agente' },
+    0
+  );
+
+  assert.equal(result.action, 'HANDOFF');
+});
+
+test('Respeta los datos solicitados por el nodo actual', () => {
+  const result = engine.process(
+    textNode,
+    { text: 'PED-001' },
+    0
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.nextNodeId, 'node-2');
+});
+
+test('No cambia de intención durante la captura de texto', () => {
+  const result = engine.process(
+    textNode,
+    { text: 'Mi producto llegó dañado' },
+    0
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.nextNodeId, 'node-2');
+});
+
+test('Solicita aclaración ante intenciones ambiguas', () => {
+  const result = engine.process(
+    intentNode,
+    { text: 'Garantía o devolución' },
+    0
+  );
+
+  assert.equal(result.action, 'INVALID_INPUT');
+});
+
+test('No transfiere por una solicitud humana negada', () => {
+  const result = engine.process(
+    intentNode,
+    { text: 'No quiero hablar con un agente' },
+    0
+  );
+
+  assert.notEqual(result.action, 'HANDOFF');
+});

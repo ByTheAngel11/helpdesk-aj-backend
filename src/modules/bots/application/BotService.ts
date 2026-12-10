@@ -1,6 +1,10 @@
 
 import { BotEngine } from '../domain/BotEngine';
-import type { BotInput, BotNode } from '../domain/BotTypes';
+import type {
+  BotInput,
+  BotNode,
+  BotResult
+} from '../domain/BotTypes';
 import type { ConversationActor } from '../../conversations/domain/ports/ConversationRepository';
 import type {
   BotFlowRepository
@@ -12,8 +16,11 @@ import {
   type BotSessionState
 } from '../domain/ports/BotSessionRepository';
 
+import { IntentDetector } from '../domain/IntentDetector';
+
 export class BotService {
   private readonly engine = new BotEngine();
+  private readonly detector = new IntentDetector();
 
   constructor(
     private readonly flows: BotFlowRepository,
@@ -96,92 +103,125 @@ export class BotService {
   );
 }
 
-  async respond(
-    conversationId: string,
-    actor: ConversationActor,
-    input: BotInput
-  ) {
-    const session = await this.sessions.findActiveSession(
-      conversationId,
-      actor
+    async respond(
+  conversationId: string,
+  actor: ConversationActor,
+  input: BotInput
+) {
+  const session = await this.sessions.findActiveSession(
+    conversationId,
+    actor
+  );
+
+  if (!session) {
+    throw new BotSessionError(
+      409,
+      'No existe una sesión activa del bot'
+    );
+  }
+
+  const node = await this.getCurrentNode(session);
+
+  let result = this.engine.process(
+    node,
+    input,
+    session.invalidAttempts
+  );
+
+  let nextNode: BotNode | undefined;
+  let targetVersionId: string | undefined;
+
+  const canChangeFlow =
+    (result.action === 'INVALID_INPUT' ||
+      result.action === 'OFFER_AGENT') &&
+    node.nodeType !== 'TEXT_INPUT' &&
+    !input.optionId &&
+    !input.requestAgent &&
+    Boolean(input.text);
+
+  if (canChangeFlow && input.text) {
+    const destination = await this.findIntentDestination(
+      session,
+      input.text
     );
 
-    if (!session) {
+    if (destination) {
+      result = destination.result;
+      nextNode = destination.node;
+      targetVersionId = destination.versionId;
+    }
+  }
+
+  if (result.action === 'CONTINUE') {
+    if (!result.nextNodeId) {
       throw new BotSessionError(
         409,
-        'No existe una sesión activa del bot'
+        'El flujo no tiene un destino válido'
       );
     }
 
-    const node = await this.getCurrentNode(session);
-
-    let result = this.engine.process(
-      node,
-      input,
-      session.invalidAttempts
-    );
-
-    let nextNode: BotNode | undefined;
-
-    if (result.action === 'CONTINUE') {
-      if (!result.nextNodeId) {
-        throw new BotSessionError(
-          409,
-          'El flujo no tiene un destino válido'
-        );
-      }
-
+    if (!nextNode) {
       nextNode = await this.flows.findNode(
-        session.versionId,
+        targetVersionId ?? session.versionId,
         result.nextNodeId
       ) ?? undefined;
-
-      if (!nextNode) {
-        throw new BotSessionError(
-          409,
-          'El nodo destino no pertenece al flujo'
-        );
-      }
-
-      if (
-        nextNode.nodeType === 'END' ||
-        nextNode.nodeType === 'HANDOFF'
-      ) {
-        result = this.engine.process(nextNode, {}, 0);
-
-        result = {
-          ...result,
-          message: nextNode.content
-        };
-      }
     }
 
-    const customerMessage = this.resolveCustomerMessage(
-      node,
-      input
-    );
+    if (!nextNode) {
+      throw new BotSessionError(
+        409,
+        'El nodo destino no pertenece al flujo'
+      );
+    }
 
-    const updated = await this.sessions.saveResult({
-      session,
-      actor,
-      customerMessage,
-      result,
-      nextNode
-    });
+    if (
+      nextNode.nodeType === 'END' ||
+      nextNode.nodeType === 'HANDOFF'
+    ) {
+      result = this.engine.process(
+        nextNode,
+        {},
+        0
+      );
 
-    const finishedNode = updated.finishedAt
-      ? null
-      : result.action === 'CONTINUE'
-        ? nextNode ?? null
-        : node;
+      result = {
+        ...result,
+        message: nextNode.content
+      };
 
-    return {
-      ...this.buildResponse(updated, finishedNode),
-      action: result.action,
-      message: result.message || finishedNode?.content || '',
-      requiresEscalation: result.action === 'HANDOFF'
-    };
+      targetVersionId = undefined;
+    }
   }
+
+  const customerMessage =
+    this.resolveCustomerMessage(node, input);
+
+  const updated = await this.sessions.saveResult({
+    session,
+    actor,
+    customerMessage,
+    result,
+    nextNode,
+    targetVersionId
+  });
+
+  const finishedNode = updated.finishedAt
+    ? null
+    : result.action === 'CONTINUE'
+      ? nextNode ?? null
+      : node;
+
+  return {
+    ...this.buildResponse(updated, finishedNode),
+    action: result.action,
+    message:
+      result.message ||
+      finishedNode?.content ||
+      '',
+    requiresEscalation:
+      result.action === 'HANDOFF'
+  };
+}
 
   private async getCurrentNode(
     session: BotSessionState
@@ -251,4 +291,91 @@ export class BotService {
         : null
     };
   }
+
+  private async findIntentDestination(
+  session: BotSessionState,
+  message: string
+): Promise<{
+  result: BotResult;
+  node: BotNode;
+  versionId: string;
+} | null> {
+  const intent = this.detector.detect(
+    message,
+    'BUSINESS'
+  );
+
+  if (!intent || intent.intent === 'HUMAN_SUPPORT') {
+    return null;
+  }
+
+  const publishedFlows =
+    await this.flows.listPublishedFlows();
+
+  const candidates: Array<{
+    result: BotResult;
+    node: BotNode;
+    versionId: string;
+  }> = [];
+
+  const versions = [
+    session.versionId,
+    ...publishedFlows
+      .filter(flow => flow.versionId !== session.versionId)
+      .map(flow => flow.versionId)
+  ];
+
+  for (const versionId of versions) {
+    const startNode =
+      await this.flows.findStartNode(versionId);
+
+    if (!startNode) {
+      continue;
+    }
+
+    const result = this.engine.process(
+      startNode,
+      { text: message },
+      0
+    );
+
+    if (
+      result.action !== 'CONTINUE' ||
+      !result.nextNodeId
+    ) {
+      continue;
+    }
+
+    const destination = await this.flows.findNode(
+      versionId,
+      result.nextNodeId
+    );
+
+    if (
+      !destination ||
+      destination.nodeType === 'END' ||
+      destination.nodeType === 'HANDOFF'
+    ) {
+      continue;
+    }
+
+    const candidate = {
+      result,
+      node: destination,
+      versionId
+    };
+
+    // Conservar la versión actual si contiene
+    // una respuesta compatible.
+    if (versionId === session.versionId) {
+      return candidate;
+    }
+
+    candidates.push(candidate);
+  }
+
+  return candidates.length === 1
+    ? candidates[0]
+    : null;
+}
 }

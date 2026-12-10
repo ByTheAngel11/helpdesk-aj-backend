@@ -22,6 +22,7 @@ export interface SaveBotResultInput {
   customerMessage: string;
   result: BotResult;
   nextNode?: BotNode;
+  targetVersionId?: string;
 }
 
 export class BotSessionError extends Error {

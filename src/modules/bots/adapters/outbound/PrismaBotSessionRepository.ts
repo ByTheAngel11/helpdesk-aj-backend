@@ -108,61 +108,158 @@ export class PrismaBotSessionRepository implements BotSessionRepository {
     });
   }
 
-  async saveResult(input: SaveBotResultInput): Promise<BotSessionState> {
-    return transaction(async tx => {
-      const { session, result, actor, customerMessage, nextNode } = input;
-      await validateConversation(tx, session.conversationId, actor);
+  async saveResult(
+  input: SaveBotResultInput
+): Promise<BotSessionState> {
+  return transaction(async tx => {
+    const {
+      session,
+      result,
+      actor,
+      customerMessage,
+      nextNode,
+      targetVersionId
+    } = input;
 
-      const current = await tx.botSession.findUnique({ where: { id: session.id } });
+    await validateConversation(
+      tx,
+      session.conversationId,
+      actor
+    );
+
+    const current = await tx.botSession.findUnique({
+      where: { id: session.id }
+    });
+
+    if (
+      !current ||
+      current.finishedAt ||
+      current.conversationId !== session.conversationId ||
+      current.versionId !== session.versionId ||
+      current.currentNodeId !== session.currentNodeId ||
+      current.invalidAttempts !== session.invalidAttempts
+    ) {
+      throw new BotSessionError(
+        409,
+        'La sesión del bot ha cambiado'
+      );
+    }
+
+    const finished =
+      result.action === 'FINISH' ||
+      result.action === 'HANDOFF';
+
+    const versionId =
+      targetVersionId ?? session.versionId;
+
+    const isChangingFlow =
+      versionId !== session.versionId;
+
+    if (isChangingFlow) {
+      if (result.action !== 'CONTINUE') {
+        throw new BotSessionError(
+          409,
+          'Cambio de flujo no válido'
+        );
+      }
+
+      const targetFlow = await tx.botFlow.findFirst({
+        where: {
+          isActive: true,
+          publishedVersionId: versionId,
+          publishedVersion: {
+            is: {
+              publishedAt: { not: null }
+            }
+          }
+        }
+      });
+
+      if (!targetFlow) {
+        throw new BotSessionError(
+          409,
+          'El flujo destino no está disponible'
+        );
+      }
+    }
+
+    if (result.action === 'CONTINUE') {
       if (
-        !current ||
-        current.finishedAt ||
-        current.conversationId !== session.conversationId ||
-        current.versionId !== session.versionId ||
-        current.currentNodeId !== session.currentNodeId ||
-        current.invalidAttempts !== session.invalidAttempts
-      ) throw new BotSessionError(409, 'La sesión del bot ha cambiado');
+        !nextNode ||
+        nextNode.id !== result.nextNodeId ||
+        nextNode.versionId !== versionId
+      ) {
+        throw new BotSessionError(
+          409,
+          'El nodo destino no es válido'
+        );
+      }
 
-      const finished = result.action === 'FINISH' || result.action === 'HANDOFF';
-      if (
-        result.action === 'CONTINUE' &&
-        (!nextNode || nextNode.id !== result.nextNodeId || nextNode.versionId !== session.versionId)
-      ) throw new BotSessionError(409, 'El nodo destino no es válido');
+      const validNode = await tx.botNode.findFirst({
+        where: {
+          id: nextNode.id,
+          versionId
+        }
+      });
 
+      if (!validNode) {
+        throw new BotSessionError(
+          409,
+          'El nodo destino no existe'
+        );
+      }
+    }
+
+    await tx.message.create({
+      data: {
+        conversationId: session.conversationId,
+        senderType: 'CUSTOMER',
+        senderUserId:
+          actor.role === 'CUSTOMER'
+            ? actor.id
+            : null,
+        body: customerMessage
+      }
+    });
+
+    const botMessage =
+      result.action === 'CONTINUE'
+        ? nextNode!.content
+        : result.message;
+
+    if (botMessage) {
       await tx.message.create({
         data: {
           conversationId: session.conversationId,
-          senderType: 'CUSTOMER',
-          senderUserId: actor.role === 'CUSTOMER' ? actor.id : null,
-          body: customerMessage
+          senderType: 'BOT',
+          body: botMessage
         }
       });
+    }
 
-      const botMessage = result.action === 'CONTINUE' ? nextNode!.content : result.message;
-      if (botMessage) {
-        await tx.message.create({
-          data: { conversationId: session.conversationId, senderType: 'BOT', body: botMessage }
-        });
+    const updated = await tx.botSession.update({
+      where: { id: session.id },
+      data: {
+        versionId,
+        currentNodeId:
+          finished ? null : result.nextNodeId,
+        invalidAttempts: result.invalidAttempts,
+        finishedAt: finished ? new Date() : null
       }
-
-      const updated = await tx.botSession.update({
-        where: { id: session.id },
-        data: {
-          currentNodeId: finished ? null : result.nextNodeId,
-          invalidAttempts: result.invalidAttempts,
-          finishedAt: finished ? new Date() : null
-        }
-      });
-
-      if (result.action === 'FINISH') {
-        await tx.conversation.update({
-          where: { id: session.conversationId },
-          data: { attentionState: 'FINISHED' }
-        });
-      }
-      return updated;
     });
-  }
+
+    if (result.action === 'FINISH') {
+      await tx.conversation.update({
+        where: { id: session.conversationId },
+        data: {
+          attentionState: 'FINISHED'
+        }
+      });
+    }
+
+    return updated;
+  });
+}
 
   findPendingEscalation(
     conversationId: string,
