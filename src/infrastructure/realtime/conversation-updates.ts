@@ -26,7 +26,8 @@ export async function publishAssignmentUpdates(
         assignedAgentId: true,
         conversation: {
           select: {
-            userId: true
+            userId: true,
+            guestSessionId: true
           }
         }
       }
@@ -43,6 +44,10 @@ export async function publishAssignmentUpdates(
 
       if (ticket.conversation?.userId) {
         recipients.add(ticket.conversation.userId);
+      }
+
+      if (ticket.conversation?.guestSessionId) {
+        recipients.add(ticket.conversation.guestSessionId);
       }
     }
 

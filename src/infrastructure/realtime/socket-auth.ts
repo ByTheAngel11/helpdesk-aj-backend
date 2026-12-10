@@ -33,7 +33,13 @@ export async function requireSocketActor(socket: Socket): Promise<ConversationAc
   const guestToken = cookieToken(header, guestCookieName);
   if (guestToken) {
     const guest = await getGuestSession(guestToken);
-    if (!guest) throw new SocketAuthError(401, 'Sesión de invitado inválida o expirada');
+    if (!guest) {
+      throw new SocketAuthError(401, 'Sesión de invitado inválida o expirada');
+    }
+    // El bot anónimo utiliza HTTP; las salas e historial requieren correo verificado.
+    if (!guest.verifiedAt) {
+      throw new SocketAuthError(403, 'Verifica tu correo para recibir mensajes en tiempo real');
+    }
     return { id: guest.id, role: 'GUEST' };
   }
 

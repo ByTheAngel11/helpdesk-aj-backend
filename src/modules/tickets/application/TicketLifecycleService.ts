@@ -335,6 +335,7 @@ export const ticketLifecycleService = {
     });
 
     await dispatchPendingTickets();
+    await publishAssignmentUpdates([id]);
 
     if (result.conversation?.userId) {
       await publishNotificationUpdates([
@@ -453,6 +454,7 @@ export const ticketLifecycleService = {
     });
 
     await dispatchPendingTickets();
+    await publishAssignmentUpdates([id], result.notificationRecipientIds);
     if (result.notificationRecipientIds.length) {
       await publishNotificationUpdates(result.notificationRecipientIds);
     }
