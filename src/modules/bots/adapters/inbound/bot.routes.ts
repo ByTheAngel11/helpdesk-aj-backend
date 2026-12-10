@@ -119,7 +119,7 @@ botRouter.post(
 
     const state = await botService.start(
       id,
-      req.authUser!.id,
+      req.authUser!,
       body.data.flowId
     );
 
@@ -138,7 +138,7 @@ botRouter.get(
 
     const state = await botService.getState(
       id,
-      req.authUser!.id
+      req.authUser!
     );
 
     res.json({ state });
@@ -166,7 +166,7 @@ botRouter.post(
 
     const state = await botService.respond(
       id,
-      req.authUser!.id,
+      req.authUser!,
       body.data
     );
 
