@@ -8,6 +8,8 @@ export interface BotSessionState {
   currentNodeId: string | null;
   invalidAttempts: number;
   finishedAt: Date | null;
+  selectedOrderCode: string | null;
+  awaitingOrderSelection: boolean;
 }
 
 export interface StartBotSessionInput {
@@ -22,6 +24,10 @@ export interface SaveBotResultInput {
   customerMessage: string;
   result: BotResult;
   nextNode?: BotNode;
+  targetVersionId?: string;
+  selectedOrderCode?: string | null;
+  awaitingOrderSelection?: boolean;
+  botMessageOverride?: string;
 }
 
 export class BotSessionError extends Error {
@@ -51,5 +57,5 @@ export interface BotSessionRepository {
   findPendingEscalation(
     conversationId: string,
     actor: ConversationActor
-    ): Promise<BotSessionState | null>;
+  ): Promise<BotSessionState | null>;
 }

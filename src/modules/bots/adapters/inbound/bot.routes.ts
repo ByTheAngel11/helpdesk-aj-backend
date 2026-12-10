@@ -1,4 +1,3 @@
-
 import {
   Router,
   type Request,
@@ -7,21 +6,34 @@ import {
 } from 'express';
 
 import { z } from 'zod';
+
 import {
   requireAuth,
   requireRole
 } from '../../../auth/adapters/inbound/auth.routes';
 
 import { BotService } from '../../application/BotService';
+import { BotOrderService } from '../../application/BotOrderService';
+
 import { BotSessionError } from '../../domain/ports/BotSessionRepository';
+
 import { PrismaBotFlowRepository } from '../outbound/PrismaBotFlowRepository';
 import { PrismaBotSessionRepository } from '../outbound/PrismaBotSessionRepository';
+
+import { OrderService } from '../../../orders/application/OrderService';
+import { PrismaOrderRepository } from '../../../orders/adapters/outbound/PrismaOrderRepository';
+import { OrderError } from '../../../orders/domain/ports/OrderRepository';
 
 export const botRouter = Router();
 
 const botService = new BotService(
   new PrismaBotFlowRepository(),
-  new PrismaBotSessionRepository()
+  new PrismaBotSessionRepository(),
+  new BotOrderService(
+    new OrderService(
+      new PrismaOrderRepository()
+    )
+  )
 );
 
 const idSchema = z.uuid();
@@ -35,7 +47,7 @@ const responseSchema = z.object({
   text: z.string().max(1000).optional(),
   requestAgent: z.literal(true).optional()
 }).strict().refine(
-  (input) => [
+  input => [
     input.optionId !== undefined,
     input.text !== undefined,
     input.requestAgent === true
@@ -56,8 +68,11 @@ function wrap(handler: Handler) {
     res: Response,
     next: NextFunction
   ): void => {
-    handler(req, res).catch((error) => {
-      if (error instanceof BotSessionError) {
+    handler(req, res).catch(error => {
+      if (
+        error instanceof BotSessionError ||
+        error instanceof OrderError
+      ) {
         res.status(error.statusCode).json({
           error: error.message
         });

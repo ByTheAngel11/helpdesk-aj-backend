@@ -146,7 +146,7 @@ async function main(): Promise<void> {
             versionId: version.id,
             nodeType: BotNodeType.CHOICE,
             content:
-              `${topic.response}\n\n¿Necesitas ayuda adicional?`
+              `${topic.response}\n\n¿Esta información resolvió tu consulta?`
           }
         });
 
@@ -163,21 +163,27 @@ async function main(): Promise<void> {
           data: [
             {
               nodeId: answer.id,
-              label: 'Volver al menú',
-              nextNodeId: start.id,
+              label: 'Sí',
+              nextNodeId: end.id,
               sortOrder: 1
             },
             {
               nodeId: answer.id,
-              label: 'Hablar con un agente',
+              label: 'No',
               nextNodeId: handoff.id,
               sortOrder: 2
             },
             {
               nodeId: answer.id,
-              label: 'Finalizar',
-              nextNodeId: end.id,
+              label: 'Volver al menú',
+              nextNodeId: start.id,
               sortOrder: 3
+            },
+            {
+              nodeId: answer.id,
+              label: 'Hablar con un agente',
+              nextNodeId: handoff.id,
+              sortOrder: 4
             }
           ]
         });
