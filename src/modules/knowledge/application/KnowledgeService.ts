@@ -16,8 +16,13 @@ function validate(input: KnowledgeArticleInput): KnowledgeArticleInput {
 export class KnowledgeService {
   constructor(private readonly repository: KnowledgeRepository) {}
 
-  list() { return this.repository.list(); }
-  get(id: string) { return this.repository.get(id); }
+  list(includeInactive = false) {
+    return this.repository.list(includeInactive);
+  }
+
+  get(id: string, includeInactive = false) {
+    return this.repository.get(id, includeInactive);
+  }
 
   create(input: KnowledgeArticleInput, actorId: string) {
     return this.repository.create(validate(input), actorId);
