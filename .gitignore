@@ -40,3 +40,6 @@ tests/manual/core.http
 
 # Entorno de pruebas
 .env.test
+
+# Pruebas manuales y temporales
+/test/

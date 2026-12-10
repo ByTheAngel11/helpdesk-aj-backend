@@ -15,6 +15,30 @@ agentRouter.get('/', requireRole('ADMIN'), wrap(async (_req, res) => {
   res.json({ agents: await agentService.list() });
 }));
 
+agentRouter.get(
+  '/me/availability',
+  requireRole('ADMIN', 'AGENT'),
+  wrap(async (req, res) => {
+    try {
+      const agent = await agentService.getAvailability(
+        req.authUser!.id
+      );
+
+      res.json({ agent });
+    } catch (error) {
+      if (error instanceof AgentError) {
+        res.status(error.statusCode).json({
+          error: error.message
+        });
+
+        return;
+      }
+
+      throw error;
+    }
+  })
+);
+
 agentRouter.patch('/me/availability', requireRole('ADMIN', 'AGENT'), wrap(async (req, res) => {
   const body = z.object({ availability: z.enum(['AVAILABLE', 'BUSY', 'OFFLINE']) }).strict().safeParse(req.body);
   if (!body.success) { res.status(400).json({ error: 'Datos inválidos' }); return; }

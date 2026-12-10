@@ -167,4 +167,21 @@ export class PrismaAgentRepository {
     }
     throw new Error('No se pudo procesar la cola');
   }
+
+  async getAvailability(userId: string) {
+    const agent = await prisma.agent.findUnique({
+      where: { userId },
+      select: {
+        userId: true,
+        availability: true,
+        capacity: true
+      }
+    });
+
+    if (!agent) {
+      throw new AgentError(404, 'Perfil de agente no encontrado');
+    }
+
+    return agent;
+  }
 }
