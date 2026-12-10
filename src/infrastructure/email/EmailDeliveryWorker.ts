@@ -26,6 +26,102 @@ function renderDelivery(templateType: string, payload: Record<string, unknown>) 
     };
   }
 
+  if (templateType === 'AGENT_MESSAGE') {
+    if (typeof payload.ticketCode !== 'string') {
+      throw new Error(
+        'Datos de la notificación inválidos'
+      );
+    }
+
+    const ticketCode = payload.ticketCode;
+
+    const messageBody =
+      typeof payload.messageBody === 'string'
+        ? payload.messageBody
+        : 'Tienes una nueva respuesta disponible.';
+
+    const safeMessageBody = messageBody
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\n/g, '<br>');
+
+    const safeTicketCode = ticketCode
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    const notification =
+      `Hay una nueva respuesta en el ticket ${ticketCode}`;
+
+    return {
+      subject: `Nueva respuesta en ${ticketCode} | Helpdesk AJ`,
+
+      text: [
+        notification,
+        'Un agente de soporte ha respondido a tu solicitud.',
+        'Ingresa a Helpdesk AJ para consultar la respuesta y continuar la conversación.',
+        'Este correo fue generado automáticamente.'
+      ].join('\n\n'),
+
+      html: `
+        <div style="
+          max-width:600px;
+          margin:20px auto;
+          font-family:Arial,sans-serif;
+          color:#14243b;
+          border:1px solid #e2e8f0;
+          border-radius:12px;
+          overflow:hidden;
+        ">
+          <div style="
+            background:#2855c5;
+            color:#ffffff;
+            padding:24px;
+          ">
+            <h2 style="margin:0">
+              Helpdesk AJ
+            </h2>
+            <p>Centro de atención al cliente</p>
+          </div>
+
+          <div style="padding:24px">
+            <h2>Nueva respuesta de soporte</h2>
+
+            <p>Un agente ha respondido a tu solicitud.</p>
+
+            <div style="
+              padding:16px;
+              background:#edf3fc;
+              border-radius:8px;
+            ">
+              <strong>Ticket: ${safeTicketCode}</strong>
+              <p><strong>Respuesta del agente:</strong></p>
+              <p>${safeMessageBody}</p>
+            </div>
+
+            <p>
+              Ingresa a Helpdesk AJ para consultar
+              la respuesta y continuar la conversación.
+            </p>
+
+            <p>Gracias por utilizar nuestro servicio.</p>
+          </div>
+
+          <div style="
+            background:#f1f5f9;
+            padding:16px;
+            font-size:12px;
+            color:#64748b;
+          ">
+            Este correo fue generado automáticamente
+            por Helpdesk AJ.
+          </div>
+        </div>
+      `
+    };
+  }
+
   throw new Error(`Tipo de correo no soportado: ${templateType}`);
 }
 
