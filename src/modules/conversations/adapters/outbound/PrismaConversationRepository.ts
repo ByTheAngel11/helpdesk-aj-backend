@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../../infrastructure/database/prisma';
+import { encryptEmailPayload } from '../../../../infrastructure/email/email-payload';
 import {
   ConversationError,
   type ConversationActor,
@@ -80,6 +81,7 @@ async function messageCursor(
 const messageConversationView = {
   id: true,
   userId: true,
+  guestSessionId: true,
   attentionState: true,
   ticket: {
     select: { id: true, code: true, status: true, assignedAgentId: true }
@@ -187,6 +189,58 @@ async function recordFirstResponse(
   }
 }
 
+async function queueAgentMessageEmail(
+  tx: Prisma.TransactionClient,
+  conversation: MessageConversation,
+  messageBody: string
+): Promise<void> {
+  let recipientEmail: string | null = null;
+
+  if (conversation.userId) {
+    const customer = await tx.user.findFirst({
+      where: {
+        id: conversation.userId,
+        role: 'CUSTOMER',
+        isActive: true
+      },
+      select: {
+        email: true
+      }
+    });
+
+    recipientEmail = customer?.email ?? null;
+  } else if (conversation.guestSessionId) {
+    const guest = await tx.guestSession.findFirst({
+      where: {
+        id: conversation.guestSessionId,
+        verifiedAt: { not: null },
+        revokedAt: null
+      },
+      select: {
+        email: true
+      }
+    });
+
+    recipientEmail = guest?.email ?? null;
+  }
+
+  if (!recipientEmail || !conversation.ticket) {
+    return;
+  }
+
+  await tx.emailDelivery.create({
+    data: {
+      recipientEmail,
+      templateType: 'AGENT_MESSAGE',
+      payload: encryptEmailPayload({
+        ticketCode: conversation.ticket.code,
+        messageBody
+      }),
+      status: 'PENDING'
+    }
+  });
+}
+
 async function persistMessage(
   tx: Prisma.TransactionClient,
   id: string,
@@ -218,6 +272,11 @@ async function persistMessage(
     if (conversation.userId) {
       notificationRecipientIds.push(conversation.userId);
     }
+    await queueAgentMessageEmail(
+      tx,
+      conversation,
+      message.body
+    );
   } else if (conversation.ticket?.assignedAgentId) {
     notificationRecipientIds.push(conversation.ticket.assignedAgentId);
   }
