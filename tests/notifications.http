@@ -1,0 +1,92 @@
+
+@baseUrl = http://localhost:3000
+@categoryId = 9e0d390c-9b3f-4261-8be0-ffc59f602c2c
+@notificationId = {{agentNotifications.response.body.$.notifications[0].id}}
+
+### 01. Sin sesión - 401
+GET {{baseUrl}}/api/notifications
+
+### 02. Login agente - 200
+# @name agentLogin
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{"email":"agente@helpdeskaj.test","password":"{{$dotenv SEED_AGENT_PASSWORD}}"}
+
+### 03. Desactivar disponibilidad - 200
+PATCH {{baseUrl}}/api/agents/me/availability
+Content-Type: application/json
+
+{"availability":"OFFLINE"}
+
+### 04. Cerrar sesión - 204
+POST {{baseUrl}}/api/auth/logout
+
+### 05. Login cliente - 200
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{"email":"cliente@helpdeskaj.test","password":"{{$dotenv SEED_CUSTOMER_PASSWORD}}"}
+
+### 06. Consultar categorías - 200
+# @name categories
+GET {{baseUrl}}/api/tickets/categories
+
+### 07. Crear ticket - 201
+POST {{baseUrl}}/api/tickets
+Content-Type: application/json
+
+{
+  "categoryId": "{{categoryId}}",
+  "title": "Prueba de notificaciones",
+  "description": "Verificar la asignación y generación de notificaciones."
+}
+
+### 08. Cerrar sesión - 204
+POST {{baseUrl}}/api/auth/logout
+
+### 09. Login agente - 200
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{"email":"agente@helpdeskaj.test","password":"{{$dotenv SEED_AGENT_PASSWORD}}"}
+
+### 10. Activar agente y despachar tickets - 200
+PATCH {{baseUrl}}/api/agents/me/availability
+Content-Type: application/json
+
+{"availability":"AVAILABLE"}
+
+### 11. Consultar notificaciones - 200
+# @name agentNotifications
+GET {{baseUrl}}/api/notifications
+
+### 12. Marcar notificación como leída - 200
+PATCH {{baseUrl}}/api/notifications/{{notificationId}}/read
+
+### 13. Consultar nuevamente - 200
+GET {{baseUrl}}/api/notifications
+
+### 14. Repetir lectura - 200
+PATCH {{baseUrl}}/api/notifications/{{notificationId}}/read
+
+### 15. ID inválido - 400
+PATCH {{baseUrl}}/api/notifications/123/read
+
+### 16. Notificación inexistente - 404
+PATCH {{baseUrl}}/api/notifications/00000000-0000-4000-8000-000000000001/read
+
+### 17. Cerrar sesión - 204
+POST {{baseUrl}}/api/auth/logout
+
+### 18. Login cliente - 200
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{"email":"cliente@helpdeskaj.test","password":"{{$dotenv SEED_CUSTOMER_PASSWORD}}"}
+
+### 19. Intentar modificar notificación ajena - 404
+PATCH {{baseUrl}}/api/notifications/{{notificationId}}/read
+
+### 20. Cerrar sesión - 204
+POST {{baseUrl}}/api/auth/logout

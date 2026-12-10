@@ -1,5 +1,5 @@
-
 import { slaService } from './SlaService';
+import { publishNotificationUpdates } from '../../../infrastructure/realtime/notification-updates';
 
 const INTERVAL_MS = 60_000;
 
@@ -14,10 +14,8 @@ export class SlaScheduler {
 
     console.info('[SLA] Scheduler iniciado. Intervalo: 60 segundos.');
 
-    // Primera evaluación al iniciar el servidor.
     void this.execute();
 
-    // Evaluaciones periódicas independientes de los usuarios.
     this.timer = setInterval(() => {
       void this.execute();
     }, INTERVAL_MS);
@@ -37,7 +35,6 @@ export class SlaScheduler {
   }
 
   private async execute(): Promise<void> {
-    // Evitar que dos evaluaciones se ejecuten simultáneamente.
     if (this.running) {
       return;
     }
@@ -46,6 +43,14 @@ export class SlaScheduler {
 
     try {
       const result = await slaService.evaluate();
+
+      const recipientIds = [
+        ...new Set(
+          result.notifications.map(notification => notification.recipientUserId)
+        )
+      ];
+
+      await publishNotificationUpdates(recipientIds);
 
       if (result.notifications.length > 0) {
         console.info(

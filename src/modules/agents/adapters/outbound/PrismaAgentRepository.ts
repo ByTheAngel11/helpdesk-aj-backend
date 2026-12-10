@@ -1,6 +1,7 @@
 import { Availability, Prisma, TicketStatus, AttentionState } from '@prisma/client';
 import { prisma } from '../../../../infrastructure/database/prisma';
 import { markAgentOffline } from './offline-alerts';
+import { publishNotificationUpdates } from '../../../../infrastructure/realtime/notification-updates';
 
 export class AgentError extends Error {
   constructor(public readonly statusCode: number, message: string) { super(message); }
@@ -39,7 +40,7 @@ export class PrismaAgentRepository {
 
   async setAvailability(userId: string, availability: Availability) {
     try {
-      return await prisma.$transaction(async tx => {
+      const result = await prisma.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(52314, 1)`;
 
         const agent = await tx.agent.findUnique({
@@ -58,8 +59,10 @@ export class PrismaAgentRepository {
           throw new AgentError(403, 'No tienes un perfil de agente activo');
         }
 
+        let notificationRecipientIds: string[] = [];
+
         if (availability === Availability.OFFLINE) {
-          await markAgentOffline(tx, userId);
+          notificationRecipientIds = await markAgentOffline(tx, userId);
         } else if (agent.availability !== availability) {
           await tx.agent.update({
             where: { userId },
@@ -67,7 +70,7 @@ export class PrismaAgentRepository {
           });
         }
 
-        return tx.agent.findUniqueOrThrow({
+        const updatedAgent = await tx.agent.findUniqueOrThrow({
           where: { userId },
           select: {
             userId: true,
@@ -75,18 +78,31 @@ export class PrismaAgentRepository {
             capacity: true
           }
         });
+
+        return {
+          agent: updatedAgent,
+          notificationRecipientIds
+        };
       }, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         timeout: 20000
       });
+
+      await publishNotificationUpdates(result.notificationRecipientIds);
+
+      return result.agent;
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2034'
+      ) {
         throw new AgentError(409, 'Conflicto de actualización. Intenta nuevamente');
       }
 
       throw error;
     }
   }
+
 
   /** Cola por prioridad y antigüedad. Bloqueo global + SERIALIZABLE evita sobreasignaciones concurrentes. */
   async dispatch(maxTickets = 100) {

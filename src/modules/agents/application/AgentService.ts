@@ -7,10 +7,15 @@ import {
   publishAssignmentUpdates
 } from '../../../infrastructure/realtime/conversation-updates';
 
+import {
+  publishNotificationUpdates
+} from '../../../infrastructure/realtime/notification-updates';
+
 const repository = new PrismaAgentRepository();
 
 export const agentService = {
   list: () => repository.listAgents(),
+
   getAvailability: (userId: string) =>
     repository.getAvailability(userId),
 
@@ -24,6 +29,10 @@ export const agentService = {
 
     await publishAssignmentUpdates(
       result.assigned.map(item => item.ticketId)
+    );
+
+    await publishNotificationUpdates(
+      result.assigned.map(item => item.agentId)
     );
 
     return result;

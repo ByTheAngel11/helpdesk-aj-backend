@@ -1,9 +1,8 @@
 import { AttentionState, Availability, Prisma, Priority, TicketStatus } from '@prisma/client';
 import { prisma } from '../../../infrastructure/database/prisma';
 import { agentService } from '../../agents/application/AgentService';
-import {
-  publishAssignmentUpdates
-} from '../../../infrastructure/realtime/conversation-updates';
+import { publishAssignmentUpdates } from '../../../infrastructure/realtime/conversation-updates';
+import { publishNotificationUpdates } from '../../../infrastructure/realtime/notification-updates';
 
 type Actor = { id: string; role: 'ADMIN' | 'AGENT' | 'CUSTOMER' };
 
@@ -220,6 +219,8 @@ async function changeAssignment(input: AssignmentInput) {
       : []
   );
 
+  await publishNotificationUpdates([input.toAgentId]);
+
   return result.ticket;
 }
 
@@ -287,6 +288,12 @@ export const ticketLifecycleService = {
     });
 
     await dispatchPendingTickets();
+
+    if (result.conversation?.userId) {
+      await publishNotificationUpdates([
+        result.conversation.userId
+      ]);
+    }
 
     return result;
   },
