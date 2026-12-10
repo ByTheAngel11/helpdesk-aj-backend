@@ -341,16 +341,18 @@ model BotOption {
 }
 
 model BotSession {
-  id              String         @id @default(uuid()) @db.Uuid
-  conversationId  String         @map("conversation_id") @db.Uuid
-  versionId       String         @map("version_id") @db.Uuid
-  currentNodeId   String?        @map("current_node_id") @db.Uuid
-  invalidAttempts Int            @default(0) @map("invalid_attempts")
-  finishedAt      DateTime?      @map("finished_at") @db.Timestamptz(6)
-  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  conversation    Conversation   @relation(fields: [conversationId], references: [id], onDelete: Restrict)
-  version         BotFlowVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
-  currentNode     BotNode?       @relation(fields: [currentNodeId], references: [id], onDelete: Restrict)
+  id                     String         @id @default(uuid()) @db.Uuid
+  conversationId         String         @map("conversation_id") @db.Uuid
+  versionId              String         @map("version_id") @db.Uuid
+  currentNodeId          String?        @map("current_node_id") @db.Uuid
+  invalidAttempts        Int            @default(0) @map("invalid_attempts")
+  finishedAt             DateTime?      @map("finished_at") @db.Timestamptz(6)
+  createdAt              DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  conversation           Conversation   @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  version                BotFlowVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  currentNode            BotNode?       @relation(fields: [currentNodeId], references: [id], onDelete: Restrict)
+  selectedOrderCode      String?        @map("selected_order_code") @db.VarChar(24)
+  awaitingOrderSelection Boolean        @default(false) @map("awaiting_order_selection")
 
   @@index([conversationId, createdAt])
   @@map("bot_sessions")
