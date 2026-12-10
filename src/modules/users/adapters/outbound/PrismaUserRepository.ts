@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../../infrastructure/database/prisma';
 import { markAgentOffline } from '../../../agents/adapters/outbound/offline-alerts';
+import { publishNotificationUpdates } from '../../../../infrastructure/realtime/notification-updates';
 import {
   UserError,
   type UserRepository,
@@ -54,7 +55,7 @@ async function revokeSessionsAndSetOffline(
   tx: Prisma.TransactionClient,
   userId: string,
   now: Date
-): Promise<void> {
+): Promise<string[]> {
   await tx.authSession.updateMany({
     where: {
       userId,
@@ -63,7 +64,7 @@ async function revokeSessionsAndSetOffline(
     data: { revokedAt: now }
   });
 
-  await markAgentOffline(tx, userId);
+  return markAgentOffline(tx, userId);
 }
 
 export class PrismaUserRepository implements UserRepository {
@@ -101,50 +102,67 @@ export class PrismaUserRepository implements UserRepository {
   }
 
   setActive(id: string, isActive: boolean, actorId: string): Promise<UserView> {
-    return runMutation(() => prisma.$transaction(async tx => {
-      // Compartir el bloqueo con la asignación de tickets manual y automática.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(52314, 1)`;
-      await validateAdministrator(tx, actorId);
+    return runMutation(async () => {
+      const result = await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(52314, 1)`;
+        await validateAdministrator(tx, actorId);
 
-      const previous = await tx.user.findUnique({
-        where: { id },
-        select: userView
-      });
-      if (!previous) {
-        throw new UserError(404, 'Usuario no encontrado');
-      }
-      if (previous.isActive === isActive) {
-        return previous;
-      }
+        const previous = await tx.user.findUnique({
+          where: { id },
+          select: userView
+        });
 
-      const now = new Date();
-      const user = await tx.user.update({
-        where: { id },
-        data: {
-          isActive,
-          disabledAt: isActive ? null : now
-        },
-        select: userView
-      });
-
-      // Una cuenta reactivada debe autenticarse de nuevo y comenzar desconectada.
-      await revokeSessionsAndSetOffline(tx, id, now);
-
-      await tx.auditLog.create({
-        data: {
-          actorUserId: actorId,
-          action: isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
-          entityType: 'USER',
-          entityId: id,
-          metadata: { previousIsActive: previous.isActive, isActive }
+        if (!previous) {
+          throw new UserError(404, 'Usuario no encontrado');
         }
+
+        if (previous.isActive === isActive) {
+          return {
+            user: previous,
+            notificationRecipientIds: []
+          };
+        }
+
+        const now = new Date();
+
+        const user = await tx.user.update({
+          where: { id },
+          data: {
+            isActive,
+            disabledAt: isActive ? null : now
+          },
+          select: userView
+        });
+
+        const notificationRecipientIds =
+          await revokeSessionsAndSetOffline(tx, id, now);
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: actorId,
+            action: isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+            entityType: 'USER',
+            entityId: id,
+            metadata: {
+              previousIsActive: previous.isActive,
+              isActive
+            }
+          }
+        });
+
+        return {
+          user,
+          notificationRecipientIds
+        };
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: 20000
       });
 
-      return user;
-    }, {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      timeout: 20000
-    }));
+      await publishNotificationUpdates(result.notificationRecipientIds);
+
+      return result.user;
+    });
   }
 
   list(): Promise<UserView[]> {

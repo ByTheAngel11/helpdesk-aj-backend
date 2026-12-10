@@ -41,4 +41,5 @@ function run(command: string): void {
 run('npx prisma migrate reset --force --skip-seed --skip-generate');
 run('npx tsx prisma/seed.ts');
 run('npx tsx --test tests/integration/core.test.ts');
+run('npx tsx --test tests/integration/notifications.test.ts');
 run('npm run test:unit');
