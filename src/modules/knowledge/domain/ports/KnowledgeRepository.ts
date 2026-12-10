@@ -4,8 +4,8 @@ export type KnowledgeArticleInput = {
 };
 
 export interface KnowledgeRepository {
-  list(): Promise<unknown[]>;
-  get(id: string): Promise<unknown | null>;
+  list(includeInactive?: boolean): Promise<unknown[]>;
+  get(id: string, includeInactive?: boolean): Promise<unknown | null>;
   create(input: KnowledgeArticleInput, actorId: string): Promise<unknown>;
   update(id: string, input: KnowledgeArticleInput, actorId: string): Promise<unknown>;
   setActive(id: string, isActive: boolean, actorId: string): Promise<unknown>;

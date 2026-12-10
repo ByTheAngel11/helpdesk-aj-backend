@@ -37,14 +37,14 @@ function parseId(req: Request, res: Response): string | null {
 
 knowledgeRouter.use(requireAuth);
 
-knowledgeRouter.get('/', wrap(async (_req, res) => {
-  res.json({ articles: await service.list() });
+knowledgeRouter.get('/', wrap(async (req, res) => {
+  res.json({ articles: await service.list(req.authUser!.role === 'ADMIN') });
 }));
 
 knowledgeRouter.get('/:id', wrap(async (req, res) => {
   const id = parseId(req, res);
   if (!id) return;
-  const article = await service.get(id);
+  const article = await service.get(id, req.authUser!.role === 'ADMIN');
   if (!article) {
     res.status(404).json({ error: 'Artículo no encontrado' });
     return;

@@ -12,17 +12,17 @@ const articleSelect = {
 } as const;
 
 export class PrismaKnowledgeRepository implements KnowledgeRepository {
-  list() {
+  list(includeInactive = false) {
     return prisma.knowledgeArticle.findMany({
-      where: { isActive: true },
+      where: includeInactive ? {} : { isActive: true },
       select: articleSelect,
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }]
     });
   }
 
-  get(id: string) {
+  get(id: string, includeInactive = false) {
     return prisma.knowledgeArticle.findFirst({
-      where: { id, isActive: true },
+      where: { id, ...(includeInactive ? {} : { isActive: true }) },
       select: articleSelect
     });
   }

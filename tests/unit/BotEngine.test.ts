@@ -190,3 +190,53 @@ test('13. Rechazar un nodo TEXT_INPUT mal configurado', () => {
     /único destino/
   );
 });
+
+test('14. Recognize an option by normalized text', () => {
+  const result = engine.process(
+    choiceNode,
+    { text: 'CONTINUAR' },
+    0
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.nextNodeId, 'node-2');
+});
+
+test('15. Recognize a defective product request', () => {
+  const node: BotNode = {
+    ...choiceNode,
+    options: [
+      {
+        id: 'defective',
+        label: 'Producto defectuoso',
+        nextNodeId: 'warranty',
+        sortOrder: 1
+      },
+      {
+        id: 'return',
+        label: 'Solicitar devolución',
+        nextNodeId: 'returns',
+        sortOrder: 2
+      }
+    ]
+  };
+
+  const result = engine.process(
+    node,
+    { text: 'Mi producto no funciona' },
+    0
+  );
+
+  assert.equal(result.action, 'CONTINUE');
+  assert.equal(result.nextNodeId, 'warranty');
+});
+
+test('16. Reject an unknown message', () => {
+  const result = engine.process(
+    choiceNode,
+    { text: 'Mensaje desconocido' },
+    0
+  );
+
+  assert.equal(result.action, 'INVALID_INPUT');
+});

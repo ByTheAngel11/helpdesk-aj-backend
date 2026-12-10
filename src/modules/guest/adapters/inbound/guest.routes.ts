@@ -170,6 +170,11 @@ router.delete('/sessions/me', requireGuestAuth, wrap(async (req, res) => {
   res.status(204).send();
 }));
 
+// Solo categorías activas y sin datos privados, igual que para clientes registrados.
+router.get('/categories', requireGuestAuth, wrap(async (_req, res) => {
+  res.json({ categories: await tickets.listCategories() });
+}));
+
 router.post('/conversations', requireGuestAuth, wrap(async (req, res) => {
   const body = createConversationSchema.safeParse(req.body ?? {});
   if (!body.success) {

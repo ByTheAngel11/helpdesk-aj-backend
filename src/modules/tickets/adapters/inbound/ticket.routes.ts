@@ -6,7 +6,11 @@ import { TicketUseCases } from '../../application/use-cases/TicketUseCases';
 import { PrismaTicketRepository, TicketDomainError } from '../outbound/PrismaTicketRepository';
 import { agentService } from "../../../agents/application/AgentService";
 
+import { SlaAdminService } from '../../../sla/application/SlaAdminService';
+import { PrismaSlaAdminRepository } from '../../../sla/adapters/outbound/PrismaSlaAdminRepository';
+
 export const ticketRouter = Router();
+const sla = new SlaAdminService(new PrismaSlaAdminRepository());
 const useCases = new TicketUseCases(new PrismaTicketRepository());
 const createLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false });
 const createSchema = z.object({
@@ -164,6 +168,23 @@ ticketRouter.get(
     }
   })
 );
+
+ticketRouter.get('/:id/sla', wrap(async (req, res) => {
+  const parsed = idSchema.safeParse(req.params.id);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'ID inválido' });
+    return;
+  }
+
+  const { id, role } = req.authUser!;
+  const ticket = await useCases.get(parsed.data, id, role);
+  if (!ticket) {
+    res.status(404).json({ error: 'Ticket no encontrado' });
+    return;
+  }
+
+  res.json({ cycles: await sla.listCycles(ticket.id) });
+}));
 
 ticketRouter.get('/:id', wrap(async (req, res) => {
   const parsed = idSchema.safeParse(req.params.id);
