@@ -15,7 +15,6 @@ import {
 const conversationView = {
   id: true,
   userId: true,
-  guestSessionId: true,
   ticketId: true,
   attentionState: true,
   createdAt: true,
@@ -29,13 +28,25 @@ const messageView = {
   senderUserId: true,
   body: true,
   clientMessageId: true,
-  createdAt: true
+  createdAt: true,
+  attachments: {
+    select: {
+      id: true,
+      originalName: true,
+      mimeType: true,
+      sizeBytes: true,
+      createdAt: true
+    },
+    orderBy: { createdAt: 'asc' }
+  }
 } satisfies Prisma.MessageSelect;
 
 function conversationScope(actor: ConversationActor): Prisma.ConversationWhereInput {
   switch (actor.role) {
     case 'CUSTOMER':
       return { userId: actor.id };
+    case 'GUEST':
+      return { guestSessionId: actor.id };
     case 'AGENT':
       return { ticket: { is: { assignedAgentId: actor.id } } };
     case 'ADMIN':
@@ -68,9 +79,10 @@ async function messageCursor(
 
 const messageConversationView = {
   id: true,
+  userId: true,
   attentionState: true,
   ticket: {
-    select: { id: true, status: true, assignedAgentId: true }
+    select: { id: true, code: true, status: true, assignedAgentId: true }
   }
 } satisfies Prisma.ConversationSelect;
 
@@ -83,13 +95,22 @@ async function loadMessageConversation(
   id: string,
   actor: ConversationActor
 ): Promise<MessageConversation> {
-  const user = await tx.user.findFirst({
-    where: { id: actor.id, role: actor.role, isActive: true },
-    select: { id: true }
-  });
-
-  if (!user) {
-    throw new ConversationError(403, 'Cuenta no autorizada');
+  if (actor.role === 'GUEST') {
+    const guest = await tx.guestSession.findFirst({
+      where: {
+        id: actor.id,
+        revokedAt: null,
+        expiresAt: { gt: new Date() }
+      },
+      select: { id: true }
+    });
+    if (!guest) throw new ConversationError(403, 'Sesión de invitado no autorizada');
+  } else {
+    const user = await tx.user.findFirst({
+      where: { id: actor.id, role: actor.role, isActive: true },
+      select: { id: true }
+    });
+    if (!user) throw new ConversationError(403, 'Cuenta no autorizada');
   }
 
   const conversation = await tx.conversation.findFirst({
@@ -101,7 +122,10 @@ async function loadMessageConversation(
     throw new ConversationError(404, 'Conversación no encontrada');
   }
 
-  if (actor.role !== 'CUSTOMER' && conversation.ticket?.assignedAgentId !== actor.id) {
+  if (
+    (actor.role === 'AGENT' || actor.role === 'ADMIN') &&
+    conversation.ticket?.assignedAgentId !== actor.id
+  ) {
     throw new ConversationError(403, 'Solo el responsable puede enviar mensajes');
   }
 
@@ -123,7 +147,8 @@ async function findRepeatedMessage(
     return null;
   }
 
-  if (previous.senderUserId !== actor.id || previous.body !== input.body) {
+  const expectedSenderId = actor.role === 'GUEST' ? null : actor.id;
+  if (previous.senderUserId !== expectedSenderId || previous.body !== input.body) {
     throw new ConversationError(409, 'El identificador ya corresponde a otro mensaje');
   }
 
@@ -172,23 +197,43 @@ async function persistMessage(
   const previous = await findRepeatedMessage(tx, id, actor, input);
 
   if (previous) {
-    return { message: previous, created: false };
+    return { message: previous, created: false, notificationRecipientIds: [] };
   }
 
   const ticketId = requireHumanAttention(conversation);
-  const senderType = actor.role === 'CUSTOMER' ? 'CUSTOMER' : 'AGENT';
+  const senderType = actor.role === 'AGENT' || actor.role === 'ADMIN' ? 'AGENT' : 'CUSTOMER';
   const message = await tx.message.create({
     data: {
       conversationId: id,
-      senderUserId: actor.id,
+      senderUserId: actor.role === 'GUEST' ? null : actor.id,
       senderType,
       ...input
     },
     select: messageView
   });
 
+  const notificationRecipientIds: string[] = [];
   if (senderType === 'AGENT') {
     await recordFirstResponse(tx, ticketId, message.createdAt);
+    if (conversation.userId) {
+      notificationRecipientIds.push(conversation.userId);
+    }
+  } else if (conversation.ticket?.assignedAgentId) {
+    notificationRecipientIds.push(conversation.ticket.assignedAgentId);
+  }
+
+  for (const recipientUserId of notificationRecipientIds) {
+    await tx.notification.create({
+      data: {
+        recipientUserId,
+        ticketId,
+        type: senderType === 'AGENT' ? 'AGENT_MESSAGE' : 'CUSTOMER_MESSAGE',
+        body: senderType === 'AGENT'
+          ? `Hay una nueva respuesta en el ticket ${conversation.ticket?.code ?? ticketId}`
+          : `El cliente envió un mensaje en el ticket ${conversation.ticket?.code ?? ticketId}`,
+        dedupeKey: `message:${message.id}:${recipientUserId}`
+      }
+    });
   }
 
   await tx.conversation.update({
@@ -196,13 +241,20 @@ async function persistMessage(
     data: { updatedAt: message.createdAt }
   });
 
-  return { message, created: true };
+  return { message, created: true, notificationRecipientIds };
 }
 
 export class PrismaConversationRepository implements ConversationRepository {
-  create(customerId: string): Promise<ConversationView> {
+  create(actor: ConversationActor): Promise<ConversationView> {
+    if (actor.role !== 'CUSTOMER' && actor.role !== 'GUEST') {
+      throw new ConversationError(403, 'Solo un cliente puede iniciar una conversación');
+    }
     return prisma.conversation.create({
-      data: { userId: customerId, attentionState: 'BOT' },
+      data: {
+        userId: actor.role === 'CUSTOMER' ? actor.id : null,
+        guestSessionId: actor.role === 'GUEST' ? actor.id : null,
+        attentionState: 'BOT'
+      },
       select: conversationView
     });
   }
@@ -228,6 +280,21 @@ export class PrismaConversationRepository implements ConversationRepository {
         where: { id, ...conversationScope(actor) },
         select: { id: true }
       });
+
+      if (actor.role === 'GUEST') {
+        const guest = await tx.guestSession.findFirst({
+          where: {
+            id: actor.id,
+            verifiedAt: { not: null },
+            revokedAt: null,
+            expiresAt: { gt: new Date() }
+          },
+          select: { id: true }
+        });
+        if (!guest) {
+          throw new ConversationError(403, 'Verifica tu correo para recuperar el historial');
+        }
+      }
 
       if (!conversation) {
         throw new ConversationError(404, 'Conversación no encontrada');

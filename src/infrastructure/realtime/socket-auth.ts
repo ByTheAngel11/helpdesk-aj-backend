@@ -2,9 +2,11 @@ import type { Socket } from 'socket.io';
 import { AuthUseCases } from '../../modules/auth/application/use-cases/AuthUseCases';
 import { PrismaAuthRepository } from '../../modules/auth/adapters/outbound/PrismaAuthRepository';
 import type { ConversationActor } from '../../modules/conversations/domain/ports/ConversationRepository';
+import { getGuestSession } from '../../modules/guest/application/guest-session.container';
 
 const auth = new AuthUseCases(new PrismaAuthRepository());
 const cookieName = 'helpdesk_session';
+const guestCookieName = 'helpdesk_guest';
 
 export class SocketAuthError extends Error {
   constructor(public readonly statusCode: number, message: string) {
@@ -12,27 +14,28 @@ export class SocketAuthError extends Error {
   }
 }
 
-function sessionToken(header?: string): string | null {
-  const cookie = header?.split(';').find(part => part.trim().startsWith(`${cookieName}=`));
-  if (!cookie) {
-    return null;
-  }
-
-  const token = cookie.trim().slice(cookieName.length + 1);
-  // Los tokens emitidos por AuthUseCases son hexadecimales de 64 caracteres.
+function cookieToken(header: string | undefined, name: string): string | null {
+  const cookie = header?.split(';').find(part => part.trim().startsWith(`${name}=`));
+  if (!cookie) return null;
+  const token = cookie.trim().slice(name.length + 1);
   return /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
 export async function requireSocketActor(socket: Socket): Promise<ConversationActor> {
-  const token = sessionToken(socket.handshake.headers.cookie);
-  if (!token) {
-    throw new SocketAuthError(401, 'No autenticado');
+  const header = socket.handshake.headers.cookie;
+  const token = cookieToken(header, cookieName);
+  if (token) {
+    const session = await auth.currentUser(token);
+    if (!session) throw new SocketAuthError(401, 'Sesión inválida o expirada');
+    return { id: session.user.id, role: session.user.role };
   }
 
-  const session = await auth.currentUser(token);
-  if (!session) {
-    throw new SocketAuthError(401, 'Sesión inválida o expirada');
+  const guestToken = cookieToken(header, guestCookieName);
+  if (guestToken) {
+    const guest = await getGuestSession(guestToken);
+    if (!guest) throw new SocketAuthError(401, 'Sesión de invitado inválida o expirada');
+    return { id: guest.id, role: 'GUEST' };
   }
 
-  return { id: session.user.id, role: session.user.role };
+  throw new SocketAuthError(401, 'No autenticado');
 }
