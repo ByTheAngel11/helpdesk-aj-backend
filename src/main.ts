@@ -1,4 +1,3 @@
-
 import "dotenv/config";
 import { createServer } from "node:http";
 
@@ -8,6 +7,7 @@ import {
   connectDatabase,
   disconnectDatabase
 } from "./infrastructure/database/prisma";
+import { slaScheduler } from "./modules/sla/application/SlaScheduler";
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -17,15 +17,38 @@ async function bootstrap(): Promise<void> {
   const httpServer = createServer(app);
   const io = createSocketServer(httpServer);
 
+  slaScheduler.start();
+
   httpServer.listen(PORT, () => {
     console.log(`Helpdesk AJ ejecutándose en http://localhost:${PORT}`);
   });
 
+  let shuttingDown = false;
+
   async function shutdown(): Promise<void> {
-    io.close();
-    httpServer.close();
-    await disconnectDatabase();
-    process.exit(0);
+    if (shuttingDown) {
+      return;
+    }
+
+    shuttingDown = true;
+
+    console.log("Deteniendo Helpdesk AJ...");
+
+    try {
+      slaScheduler.stop();
+
+      await new Promise<void>((resolve) => {
+        io.close(() => resolve());
+      });
+
+      await disconnectDatabase();
+
+      console.log("Helpdesk AJ detenido correctamente.");
+      process.exit(0);
+    } catch (error) {
+      console.error("Error al detener Helpdesk AJ:", error);
+      process.exit(1);
+    }
   }
 
   process.once("SIGINT", shutdown);
