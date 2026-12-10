@@ -1,6 +1,7 @@
 
 import { BotEngine } from '../domain/BotEngine';
 import type { BotInput, BotNode } from '../domain/BotTypes';
+import type { ConversationActor } from '../../conversations/domain/ports/ConversationRepository';
 import type {
   BotFlowRepository
 } from '../domain/ports/BotFlowRepository';
@@ -25,7 +26,7 @@ export class BotService {
 
   async start(
     conversationId: string,
-    customerId: string,
+    actor: ConversationActor,
     flowId: string
   ) {
     const flow = await this.flows.findPublishedFlow(flowId);
@@ -50,7 +51,7 @@ export class BotService {
 
     const session = await this.sessions.start({
       conversationId,
-      customerId,
+      actor,
       node
     });
 
@@ -58,12 +59,12 @@ export class BotService {
   }
 
   async getState(
-  conversationId: string,
-  customerId: string
-) {
+    conversationId: string,
+    actor: ConversationActor
+  ) {
   const session = await this.sessions.findActiveSession(
     conversationId,
-    customerId
+    actor
   );
 
   if (session) {
@@ -77,7 +78,7 @@ export class BotService {
 
   const pending = await this.sessions.findPendingEscalation(
     conversationId,
-    customerId
+    actor
   );
 
   if (pending) {
@@ -97,12 +98,12 @@ export class BotService {
 
   async respond(
     conversationId: string,
-    customerId: string,
+    actor: ConversationActor,
     input: BotInput
   ) {
     const session = await this.sessions.findActiveSession(
       conversationId,
-      customerId
+      actor
     );
 
     if (!session) {
@@ -162,7 +163,7 @@ export class BotService {
 
     const updated = await this.sessions.saveResult({
       session,
-      customerId,
+      actor,
       customerMessage,
       result,
       nextNode

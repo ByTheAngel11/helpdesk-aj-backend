@@ -44,9 +44,18 @@ export type TicketView = {
   } | null;
   resolutionText: string | null;
   resolvedAt: Date | null;
+  attachments: Array<{
+    id: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    createdAt: Date;
+  }>;
 };
 
-export type EscalateTicketInput = Omit<CreateTicketInput, 'actorUserId'> & {
+export type EscalateTicketInput = Omit<CreateTicketInput, 'actorUserId' | 'customerId'> & {
+  customerId?: string;
+  guestSessionId?: string;
   conversationId: string;
 };
 
@@ -67,7 +76,7 @@ export interface TicketRepository {
   create(input: CreateTicketInput): Promise<TicketView>;
   escalate(input: EscalateTicketInput): Promise<EscalationResult>;
   listCategories(): Promise<TicketCategoryView[]>;
-  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<TicketView[]>;
-  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<TicketView | null>;
+  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER' | 'GUEST'): Promise<TicketView[]>;
+  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER' | 'GUEST'): Promise<TicketView | null>;
   findDuplicates(input: FindDuplicateTicketsInput): Promise<DuplicateTicket[]>;
 }

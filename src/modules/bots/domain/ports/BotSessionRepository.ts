@@ -1,4 +1,5 @@
 import type { BotNode, BotResult } from '../BotTypes';
+import type { ConversationActor } from '../../../conversations/domain/ports/ConversationRepository';
 
 export interface BotSessionState {
   id: string;
@@ -11,13 +12,13 @@ export interface BotSessionState {
 
 export interface StartBotSessionInput {
   conversationId: string;
-  customerId: string;
+  actor: ConversationActor;
   node: BotNode;
 }
 
 export interface SaveBotResultInput {
   session: BotSessionState;
-  customerId: string;
+  actor: ConversationActor;
   customerMessage: string;
   result: BotResult;
   nextNode?: BotNode;
@@ -36,7 +37,7 @@ export class BotSessionError extends Error {
 export interface BotSessionRepository {
   findActiveSession(
     conversationId: string,
-    customerId: string
+    actor: ConversationActor
   ): Promise<BotSessionState | null>;
 
   start(
@@ -49,6 +50,6 @@ export interface BotSessionRepository {
 
   findPendingEscalation(
     conversationId: string,
-    customerId: string
+    actor: ConversationActor
     ): Promise<BotSessionState | null>;
 }

@@ -28,11 +28,11 @@ export class TicketUseCases {
     return this.repository.listCategories();
   }
 
-  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER') {
+  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER' | 'GUEST') {
     return this.repository.list(userId, role);
   }
 
-  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER') {
+  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER' | 'GUEST') {
     return this.repository.get(id, userId, role);
   }
 

@@ -13,11 +13,11 @@ export class ConversationUseCases {
   constructor(private readonly repository: ConversationRepository) {}
 
   create(actor: ConversationActor): Promise<ConversationView> {
-    if (actor.role !== 'CUSTOMER') {
+    if (actor.role !== 'CUSTOMER' && actor.role !== 'GUEST') {
       throw new ConversationError(403, 'Solo el cliente puede iniciar una conversación');
     }
 
-    return this.repository.create(actor.id);
+    return this.repository.create(actor);
   }
 
   list(actor: ConversationActor): Promise<ConversationView[]> {

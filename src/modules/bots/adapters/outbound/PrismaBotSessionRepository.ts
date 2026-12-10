@@ -1,7 +1,6 @@
-
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../../infrastructure/database/prisma';
-
+import type { ConversationActor } from '../../../conversations/domain/ports/ConversationRepository';
 import {
   BotSessionError,
   type BotSessionRepository,
@@ -10,33 +9,32 @@ import {
   type SaveBotResultInput
 } from '../../domain/ports/BotSessionRepository';
 
+function ownerFilter(actor: ConversationActor): Prisma.ConversationWhereInput {
+  if (actor.role === 'CUSTOMER') return { userId: actor.id };
+  if (actor.role === 'GUEST') return { guestSessionId: actor.id };
+  throw new BotSessionError(403, 'El actor no puede utilizar el bot');
+}
+
 async function validateConversation(
   tx: Prisma.TransactionClient,
   conversationId: string,
-  customerId: string
+  actor: ConversationActor
 ): Promise<void> {
   const conversation = await tx.conversation.findFirst({
-    where: {
-      id: conversationId,
-      userId: customerId
-    }
+    where: { id: conversationId, ...ownerFilter(actor) }
   });
 
-  if (!conversation) {
-    throw new BotSessionError(
-      404,
-      'Conversación no encontrada'
-    );
+  if (!conversation) throw new BotSessionError(404, 'Conversación no encontrada');
+  if (conversation.attentionState !== 'BOT' || conversation.ticketId !== null) {
+    throw new BotSessionError(409, 'La conversación no está disponible para el bot');
   }
 
-  if (
-    conversation.attentionState !== 'BOT' ||
-    conversation.ticketId !== null
-  ) {
-    throw new BotSessionError(
-      409,
-      'La conversación no está disponible para el bot'
-    );
+  if (actor.role === 'GUEST') {
+    const session = await tx.guestSession.findFirst({
+      where: { id: actor.id, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true }
+    });
+    if (!session) throw new BotSessionError(401, 'Sesión de invitado inválida');
   }
 }
 
@@ -46,8 +44,7 @@ async function transaction<T>(
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       return await prisma.$transaction(operation, {
-        isolationLevel:
-          Prisma.TransactionIsolationLevel.Serializable,
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         timeout: 20000
       });
     } catch (error) {
@@ -55,80 +52,45 @@ async function transaction<T>(
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2034' &&
         attempt < 3
-      ) {
-        continue;
-      }
-
+      ) continue;
       throw error;
     }
   }
-
-  throw new BotSessionError(
-    503,
-    'No fue posible completar la operación'
-  );
+  throw new BotSessionError(503, 'No fue posible completar la operación');
 }
 
-export class PrismaBotSessionRepository
-  implements BotSessionRepository {
-
-  async findActiveSession(
+export class PrismaBotSessionRepository implements BotSessionRepository {
+  findActiveSession(
     conversationId: string,
-    customerId: string
+    actor: ConversationActor
   ): Promise<BotSessionState | null> {
     return prisma.botSession.findFirst({
       where: {
         conversationId,
         finishedAt: null,
         conversation: {
-          userId: customerId,
+          ...ownerFilter(actor),
           attentionState: 'BOT',
           ticketId: null
         }
       },
-      orderBy: {
-        createdAt: 'desc'
-      }
+      orderBy: { createdAt: 'desc' }
     });
   }
 
-  async start(
-    input: StartBotSessionInput
-  ): Promise<BotSessionState> {
-    return transaction(async (tx) => {
-      await validateConversation(
-        tx,
-        input.conversationId,
-        input.customerId
-      );
+  async start(input: StartBotSessionInput): Promise<BotSessionState> {
+    return transaction(async tx => {
+      await validateConversation(tx, input.conversationId, input.actor);
 
       const existing = await tx.botSession.findFirst({
-        where: {
-          conversationId: input.conversationId
-        }
+        where: { conversationId: input.conversationId }
       });
-
-      if (existing) {
-        throw new BotSessionError(
-          409,
-          'La conversación ya tiene una sesión del bot'
-        );
-      }
+      if (existing) throw new BotSessionError(409, 'La conversación ya tiene una sesión del bot');
 
       const node = await tx.botNode.findFirst({
-        where: {
-          id: input.node.id,
-          versionId: input.node.versionId,
-          isStart: true
-        }
+        where: { id: input.node.id, versionId: input.node.versionId, isStart: true }
       });
-
-      if (!node) {
-        throw new BotSessionError(
-          409,
-          'El nodo inicial del flujo no es válido'
-        );
-      }
+      if (!node) throw new BotSessionError(409, 'El nodo inicial del flujo no es válido');
 
       const session = await tx.botSession.create({
         data: {
@@ -140,41 +102,18 @@ export class PrismaBotSessionRepository
       });
 
       await tx.message.create({
-        data: {
-          conversationId: input.conversationId,
-          senderType: 'BOT',
-          body: node.content
-        }
+        data: { conversationId: input.conversationId, senderType: 'BOT', body: node.content }
       });
-
       return session;
     });
   }
 
-  async saveResult(
-    input: SaveBotResultInput
-  ): Promise<BotSessionState> {
-    return transaction(async (tx) => {
-      const {
-        session,
-        result,
-        customerId,
-        customerMessage,
-        nextNode
-      } = input;
+  async saveResult(input: SaveBotResultInput): Promise<BotSessionState> {
+    return transaction(async tx => {
+      const { session, result, actor, customerMessage, nextNode } = input;
+      await validateConversation(tx, session.conversationId, actor);
 
-      await validateConversation(
-        tx,
-        session.conversationId,
-        customerId
-      );
-
-      const current = await tx.botSession.findUnique({
-        where: {
-          id: session.id
-        }
-      });
-
+      const current = await tx.botSession.findUnique({ where: { id: session.id } });
       if (
         !current ||
         current.finishedAt ||
@@ -182,62 +121,34 @@ export class PrismaBotSessionRepository
         current.versionId !== session.versionId ||
         current.currentNodeId !== session.currentNodeId ||
         current.invalidAttempts !== session.invalidAttempts
-      ) {
-        throw new BotSessionError(
-          409,
-          'La sesión del bot ha cambiado'
-        );
-      }
+      ) throw new BotSessionError(409, 'La sesión del bot ha cambiado');
 
-      const finished =
-        result.action === 'FINISH' ||
-        result.action === 'HANDOFF';
-
-      if (result.action === 'CONTINUE') {
-        if (
-          !nextNode ||
-          nextNode.id !== result.nextNodeId ||
-          nextNode.versionId !== session.versionId
-        ) {
-          throw new BotSessionError(
-            409,
-            'El nodo destino no es válido'
-          );
-        }
-      }
+      const finished = result.action === 'FINISH' || result.action === 'HANDOFF';
+      if (
+        result.action === 'CONTINUE' &&
+        (!nextNode || nextNode.id !== result.nextNodeId || nextNode.versionId !== session.versionId)
+      ) throw new BotSessionError(409, 'El nodo destino no es válido');
 
       await tx.message.create({
         data: {
           conversationId: session.conversationId,
           senderType: 'CUSTOMER',
-          senderUserId: customerId,
+          senderUserId: actor.role === 'CUSTOMER' ? actor.id : null,
           body: customerMessage
         }
       });
 
-      const botMessage =
-        result.action === 'CONTINUE'
-          ? nextNode!.content
-          : result.message;
-
+      const botMessage = result.action === 'CONTINUE' ? nextNode!.content : result.message;
       if (botMessage) {
         await tx.message.create({
-          data: {
-            conversationId: session.conversationId,
-            senderType: 'BOT',
-            body: botMessage
-          }
+          data: { conversationId: session.conversationId, senderType: 'BOT', body: botMessage }
         });
       }
 
       const updated = await tx.botSession.update({
-        where: {
-          id: session.id
-        },
+        where: { id: session.id },
         data: {
-          currentNodeId: finished
-            ? null
-            : result.nextNodeId,
+          currentNodeId: finished ? null : result.nextNodeId,
           invalidAttempts: result.invalidAttempts,
           finishedAt: finished ? new Date() : null
         }
@@ -245,36 +156,29 @@ export class PrismaBotSessionRepository
 
       if (result.action === 'FINISH') {
         await tx.conversation.update({
-          where: {
-            id: session.conversationId
-          },
-          data: {
-            attentionState: 'FINISHED'
-          }
+          where: { id: session.conversationId },
+          data: { attentionState: 'FINISHED' }
         });
       }
-
       return updated;
     });
   }
 
-  async findPendingEscalation(
-  conversationId: string,
-  customerId: string
-): Promise<BotSessionState | null> {
-  return prisma.botSession.findFirst({
-    where: {
-      conversationId,
-      finishedAt: { not: null },
-      conversation: {
-        userId: customerId,
-        attentionState: 'BOT',
-        ticketId: null
-      }
-    },
-    orderBy: {
-      createdAt: 'desc'
-    }
-  });
-}
+  findPendingEscalation(
+    conversationId: string,
+    actor: ConversationActor
+  ): Promise<BotSessionState | null> {
+    return prisma.botSession.findFirst({
+      where: {
+        conversationId,
+        finishedAt: { not: null },
+        conversation: {
+          ...ownerFilter(actor),
+          attentionState: 'BOT',
+          ticketId: null
+        }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+  }
 }

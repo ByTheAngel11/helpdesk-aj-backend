@@ -8,6 +8,10 @@ import {
   disconnectDatabase
 } from "./infrastructure/database/prisma";
 import { slaScheduler } from "./modules/sla/application/SlaScheduler";
+import { EmailDeliveryWorker } from './infrastructure/email/EmailDeliveryWorker';
+import { NodemailerAdapter } from './infrastructure/email/NodemailerAdapter';
+import { PrismaEmailDeliveryRepository } from './modules/notifications/adapters/outbound/PrismaEmailDeliveryRepository';
+import { searchWorker } from './modules/search/application/search.container';
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -18,6 +22,16 @@ async function bootstrap(): Promise<void> {
   const io = createSocketServer(httpServer);
 
   slaScheduler.start();
+  const searchEnabled = Boolean(process.env.ELASTICSEARCH_URL);
+  if (searchEnabled) searchWorker.start();
+
+  const emailWorker = process.env.SMTP_HOST
+    ? new EmailDeliveryWorker(
+        new PrismaEmailDeliveryRepository(),
+        new NodemailerAdapter()
+      )
+    : null;
+  emailWorker?.start();
 
   httpServer.listen(PORT, () => {
     console.log(`Helpdesk AJ ejecutándose en http://localhost:${PORT}`);
@@ -36,6 +50,8 @@ async function bootstrap(): Promise<void> {
 
     try {
       slaScheduler.stop();
+      if (searchEnabled) searchWorker.stop();
+      emailWorker?.stop();
 
       await new Promise<void>((resolve) => {
         io.close(() => resolve());

@@ -31,7 +31,17 @@ const ticketView = {
   resolvedAt: true,
   category: { select: { id: true, name: true } },
   orderId: true,
-  conversation: { select: { id: true, userId: true, attentionState: true } }
+  conversation: { select: { id: true, userId: true, attentionState: true } },
+  attachments: {
+    select: {
+      id: true,
+      originalName: true,
+      mimeType: true,
+      sizeBytes: true,
+      createdAt: true
+    },
+    orderBy: { createdAt: 'asc' }
+  }
 } satisfies Prisma.TicketSelect;
 
 type Tx = Prisma.TransactionClient;
@@ -200,10 +210,129 @@ async function createTicketRecord(
   return tx.ticket.findUniqueOrThrow({ where: { id: ticket.id }, select: ticketView });
 }
 
-async function escalateConversation(tx: Tx, input: EscalateTicketInput): Promise<EscalationResult> {
-  await validateCustomer(tx, input.customerId);
+async function escalateGuestConversation(tx: Tx, input: EscalateTicketInput): Promise<EscalationResult> {
+  if (!input.guestSessionId) throw new TicketDomainError(400, 'Sesión de invitado requerida');
+
+  const guest = await tx.guestSession.findFirst({
+    where: {
+      id: input.guestSessionId,
+      revokedAt: null,
+      expiresAt: { gt: new Date() }
+    },
+    select: { id: true, email: true, verifiedAt: true }
+  });
+  if (!guest) throw new TicketDomainError(401, 'Sesión de invitado inválida');
+
   const conversation = await tx.conversation.findFirst({
-    where: { id: input.conversationId, userId: input.customerId },
+    where: { id: input.conversationId, guestSessionId: guest.id },
+    select: { ticketId: true, attentionState: true }
+  });
+  if (!conversation) throw new TicketDomainError(404, 'Conversación no encontrada');
+  if (conversation.ticketId) {
+    const ticket = await tx.ticket.findUniqueOrThrow({
+      where: { id: conversation.ticketId },
+      select: ticketView
+    });
+    return { ticket, created: false, matches: [] };
+  }
+  if (!['BOT', 'FINISHED'].includes(conversation.attentionState)) {
+    throw new TicketDomainError(409, 'La conversación no permite solicitar atención humana');
+  }
+
+  const category = await tx.ticketCategory.findUnique({ where: { id: input.categoryId } });
+  if (!category?.isActive) throw new TicketDomainError(404, 'Categoría no disponible');
+  if (category.requiresOrder && !input.orderId) {
+    throw new TicketDomainError(422, 'Esta categoría requiere un pedido');
+  }
+
+  if (input.orderId) {
+    if (!guest.verifiedAt || !guest.email) {
+      throw new TicketDomainError(403, 'Verifica tu correo para asociar un pedido');
+    }
+    const order = await tx.order.findFirst({
+      where: {
+        id: input.orderId,
+        customer: { email: guest.email }
+      },
+      select: { id: true }
+    });
+    if (!order) throw new TicketDomainError(403, 'Pedido no disponible para este invitado');
+  }
+
+  const matches = await tx.ticket.findMany({
+    where: {
+      categoryId: input.categoryId,
+      orderId: input.orderId ?? null,
+      status: { in: [TicketStatus.OPEN, TicketStatus.IN_PROGRESS] },
+      conversation: { is: { guestSessionId: guest.id } }
+    },
+    select: { id: true, code: true, title: true, status: true, priority: true, createdAt: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }]
+  });
+
+  const policy = await loadPolicy(tx, category.defaultPriority);
+  const code = `AJ-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
+  const ticket = await tx.ticket.create({
+    data: {
+      code,
+      categoryId: category.id,
+      orderId: input.orderId,
+      title: input.title,
+      description: input.description,
+      priority: category.defaultPriority,
+      status: TicketStatus.OPEN
+    }
+  });
+
+  const linked = await tx.conversation.updateMany({
+    where: {
+      id: input.conversationId,
+      guestSessionId: guest.id,
+      ticketId: null
+    },
+    data: { ticketId: ticket.id, attentionState: AttentionState.WAITING_AGENT }
+  });
+  if (linked.count !== 1) throw new TicketDomainError(409, 'La conversación ya tiene un ticket asociado');
+
+  await tx.botSession.updateMany({
+    where: { conversationId: input.conversationId, finishedAt: null },
+    data: { finishedAt: new Date() }
+  });
+  await tx.slaCycle.create({
+    data: {
+      ticketId: ticket.id,
+      cycleNumber: 1,
+      prioritySnapshot: category.defaultPriority,
+      firstResponseTargetMinutes: policy.firstResponseMinutes,
+      resolutionTargetMinutes: policy.resolutionMinutes,
+      startedAt: ticket.createdAt
+    }
+  });
+  await tx.ticketHistory.create({
+    data: {
+      ticketId: ticket.id,
+      eventType: 'CREATED',
+      details: { channel: 'CHAT_WEB', origin: 'guest_conversation' }
+    }
+  });
+
+  const created = await tx.ticket.findUniqueOrThrow({
+    where: { id: ticket.id },
+    select: ticketView
+  });
+  return { ticket: created, created: true, matches };
+}
+
+async function escalateConversation(tx: Tx, input: EscalateTicketInput): Promise<EscalationResult> {
+  if (input.guestSessionId) return escalateGuestConversation(tx, input);
+  if (!input.customerId) throw new TicketDomainError(400, 'Cliente requerido');
+
+  const customerId = input.customerId;
+  if (!customerId) throw new TicketDomainError(400, 'Cliente requerido');
+  const registeredInput = { ...input, customerId };
+  await validateCustomer(tx, customerId);
+  const conversation = await tx.conversation.findFirst({
+    where: { id: input.conversationId, userId: customerId },
     select: { ticketId: true, attentionState: true }
   });
 
@@ -223,8 +352,8 @@ async function escalateConversation(tx: Tx, input: EscalateTicketInput): Promise
     throw new TicketDomainError(409, 'La conversación no permite solicitar atención humana');
   }
 
-  const matches = await duplicateTickets(tx, input);
-  const ticket = await createTicketRecord(tx, input, 'conversation', input.conversationId);
+  const matches = await duplicateTickets(tx, registeredInput);
+  const ticket = await createTicketRecord(tx, registeredInput, 'conversation', input.conversationId);
   return { ticket, created: true, matches };
 }
 
@@ -265,18 +394,26 @@ export class PrismaTicketRepository implements TicketRepository {
     }
   }
 
-  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<TicketView[]> {
+  list(userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER' | 'GUEST'): Promise<TicketView[]> {
     return prisma.ticket.findMany({
-      where: role === 'CUSTOMER' ? { conversation: { is: { userId } } } : {},
+      where: role === 'CUSTOMER'
+        ? { conversation: { is: { userId } } }
+        : role === 'GUEST'
+          ? { conversation: { is: { guestSessionId: userId } } }
+          : {},
       select: ticketView,
       orderBy: { createdAt: 'desc' },
       take: 50
     });
   }
 
-  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER'): Promise<TicketView | null> {
+  get(id: string, userId: string, role: 'ADMIN' | 'AGENT' | 'CUSTOMER' | 'GUEST'): Promise<TicketView | null> {
     return prisma.ticket.findFirst({
-      where: { id, ...(role === 'CUSTOMER' ? { conversation: { is: { userId } } } : {}) },
+      where: {
+        id,
+        ...(role === 'CUSTOMER' ? { conversation: { is: { userId } } } : {}),
+        ...(role === 'GUEST' ? { conversation: { is: { guestSessionId: userId } } } : {})
+      },
       select: ticketView
     });
   }

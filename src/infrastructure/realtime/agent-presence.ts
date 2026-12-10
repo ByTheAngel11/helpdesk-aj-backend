@@ -26,7 +26,7 @@ export class AgentPresence {
   }
 
   track(socket: Socket, actor: ConversationActor): void {
-    if (this.stopped || !socket.connected || actor.role === 'CUSTOMER') {
+    if (this.stopped || !socket.connected || actor.role === 'CUSTOMER' || actor.role === 'GUEST') {
       return;
     }
 
@@ -110,7 +110,7 @@ export class AgentPresence {
 
     try {
       const actor = await requireSocketActor(socket);
-      if (actor.id !== userId || actor.role === 'CUSTOMER') {
+      if (actor.id !== userId || actor.role === 'CUSTOMER' || actor.role === 'GUEST') {
         socket.disconnect(true);
       }
     } catch (error) {

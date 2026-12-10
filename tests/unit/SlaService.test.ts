@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   evaluateSlaMetric
-} from '../../src/modules/sla/application/SlaService';
+} from '../../src/modules/sla/domain/sla-metrics';
 
 test('No genera alerta antes del 80 %', () => {
   const result = evaluateSlaMetric(79, 100, false, false);

@@ -1,12 +1,11 @@
 export type ConversationActor = {
   id: string;
-  role: 'CUSTOMER' | 'AGENT' | 'ADMIN';
+  role: 'CUSTOMER' | 'AGENT' | 'ADMIN' | 'GUEST';
 };
 
 export type ConversationView = {
   id: string;
   userId: string | null;
-  guestSessionId: string | null;
   ticketId: string | null;
   attentionState: 'BOT' | 'WAITING_AGENT' | 'HUMAN' | 'FINISHED';
   createdAt: Date;
@@ -21,6 +20,13 @@ export type MessageView = {
   body: string;
   clientMessageId: string | null;
   createdAt: Date;
+  attachments: Array<{
+    id: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    createdAt: Date;
+  }>;
 };
 
 export type MessagePageInput = {
@@ -41,6 +47,7 @@ export type SendMessageInput = {
 export type SendMessageResult = {
   message: MessageView;
   created: boolean;
+  notificationRecipientIds: string[];
 };
 
 export class ConversationError extends Error {
@@ -50,7 +57,7 @@ export class ConversationError extends Error {
 }
 
 export interface ConversationRepository {
-  create(customerId: string): Promise<ConversationView>;
+  create(actor: ConversationActor): Promise<ConversationView>;
   list(actor: ConversationActor): Promise<ConversationView[]>;
   get(id: string, actor: ConversationActor): Promise<ConversationView | null>;
   getMessages(id: string, actor: ConversationActor, page: MessagePageInput): Promise<MessagePage>;

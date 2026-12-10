@@ -3,8 +3,9 @@ import { prisma } from '../../../infrastructure/database/prisma';
 import { agentService } from '../../agents/application/AgentService';
 import { publishAssignmentUpdates } from '../../../infrastructure/realtime/conversation-updates';
 import { publishNotificationUpdates } from '../../../infrastructure/realtime/notification-updates';
+import { encryptEmailPayload } from '../../../infrastructure/email/email-payload';
 
-type Actor = { id: string; role: 'ADMIN' | 'AGENT' | 'CUSTOMER' };
+type Actor = { id: string; role: 'ADMIN' | 'AGENT' | 'CUSTOMER' | 'GUEST' };
 
 export class LifecycleError extends Error {
   constructor(public readonly statusCode: number, message: string) { super(message); }
@@ -264,6 +265,14 @@ export const ticketLifecycleService = {
       if (ticket.status !== TicketStatus.IN_PROGRESS) throw new LifecycleError(409, 'El ticket debe estar IN_PROGRESS');
       const now = new Date();
       await tx.ticket.update({ where: { id }, data: { status: TicketStatus.RESOLVED, resolutionText, resolvedAt: now } });
+      await tx.searchIndexJob.create({
+        data: { entityType: 'TICKET', entityId: id, operation: 'UPSERT' }
+      });
+      if (ticket.conversation?.id) {
+        await tx.searchIndexJob.create({
+          data: { entityType: 'CONVERSATION', entityId: ticket.conversation.id, operation: 'UPSERT' }
+        });
+      }
       const cycle = await tx.slaCycle.findFirst({ where: { ticketId: id, resolvedAt: null }, orderBy: { cycleNumber: 'desc' } });
       if (!cycle) throw new LifecycleError(409, 'El ticket no tiene ciclo SLA activo');
       await tx.slaCycle.update({ where: { id: cycle.id }, data: { resolvedAt: now } });
@@ -284,6 +293,44 @@ export const ticketLifecycleService = {
       if (ticket.conversation?.userId) {
         await tx.notification.create({ data: { recipientUserId: ticket.conversation.userId, ticketId: id, type: 'TICKET_RESOLVED', body: `Tu ticket ${ticket.code} fue resuelto` } });
       }
+
+      try {
+        let recipientEmail: string | null = null;
+        if (ticket.conversation?.userId) {
+          const customer = await tx.user.findUnique({
+            where: { id: ticket.conversation.userId },
+            select: { email: true }
+          });
+          recipientEmail = customer?.email ?? null;
+        } else if (ticket.conversation?.guestSessionId) {
+          const guest = await tx.guestSession.findFirst({
+            where: {
+              id: ticket.conversation.guestSessionId,
+              verifiedAt: { not: null },
+              revokedAt: null
+            },
+            select: { email: true }
+          });
+          recipientEmail = guest?.email ?? null;
+        }
+
+        if (recipientEmail && process.env.EMAIL_PAYLOAD_ENCRYPTION_KEY) {
+          await tx.emailDelivery.create({
+            data: {
+              recipientEmail,
+              templateType: 'TICKET_RESOLUTION',
+              payload: encryptEmailPayload({
+                ticketCode: ticket.code,
+                resolutionText
+              })
+            }
+          });
+        }
+      } catch (error) {
+        // El fallo de la cola de correo no debe revertir la resolución.
+        console.error('[Email] No se pudo encolar el aviso de resolución.');
+      }
+
       return current(tx, id);
     });
 
@@ -301,9 +348,12 @@ export const ticketLifecycleService = {
   async reopen(id: string, actor: Actor, reason: string) {
     const result = await locked(async tx => {
       const ticket = await loadTicket(tx, id);
-      if (actor.role !== 'CUSTOMER' || ticket.conversation?.userId !== actor.id) {
-        throw new LifecycleError(404, 'Ticket no encontrado');
-      }
+      const isOwner = actor.role === 'CUSTOMER'
+        ? ticket.conversation?.userId === actor.id
+        : actor.role === 'GUEST'
+          ? ticket.conversation?.guestSessionId === actor.id
+          : false;
+      if (!isOwner) throw new LifecycleError(404, 'Ticket no encontrado');
       if (ticket.status !== TicketStatus.RESOLVED || !ticket.resolvedAt) {
         throw new LifecycleError(409, 'Solo se pueden reabrir tickets resueltos');
       }
@@ -314,33 +364,100 @@ export const ticketLifecycleService = {
       if (!policy?.isActive) throw new LifecycleError(409, 'No hay política SLA activa');
       const last = await tx.slaCycle.findFirst({ where: { ticketId: id }, orderBy: { cycleNumber: 'desc' } });
       const now = new Date();
-      await tx.ticket.update({ where: { id }, data: { status: TicketStatus.OPEN, resolutionText: null, resolvedAt: null, assignedAgentId: null } });
-      await tx.conversation.updateMany({ where: { ticketId: id }, data: { attentionState: AttentionState.WAITING_AGENT } });
-      await tx.slaCycle.create({ data: {
-        ticketId: id, cycleNumber: (last?.cycleNumber ?? 0) + 1, prioritySnapshot: ticket.priority,
-        firstResponseTargetMinutes: policy.firstResponseMinutes,
-        resolutionTargetMinutes: policy.resolutionMinutes, startedAt: now,
-      } });
-      await tx.ticketHistory.create({ data: { ticketId: id, actorUserId: actor.id, eventType: 'REOPENED', details: { reason } } });
+      const cycleNumber = (last?.cycleNumber ?? 0) + 1;
+
+      await tx.ticket.update({
+        where: { id },
+        data: { status: TicketStatus.OPEN, resolutionText: null, resolvedAt: null, assignedAgentId: null }
+      });
+      await tx.searchIndexJob.create({
+        data: { entityType: 'TICKET', entityId: id, operation: 'DELETE' }
+      });
+      if (ticket.conversation?.id) {
+        await tx.searchIndexJob.create({
+          data: { entityType: 'CONVERSATION', entityId: ticket.conversation.id, operation: 'DELETE' }
+        });
+      }
+      await tx.conversation.updateMany({
+        where: { ticketId: id },
+        data: { attentionState: AttentionState.WAITING_AGENT }
+      });
+      await tx.slaCycle.create({
+        data: {
+          ticketId: id,
+          cycleNumber,
+          prioritySnapshot: ticket.priority,
+          firstResponseTargetMinutes: policy.firstResponseMinutes,
+          resolutionTargetMinutes: policy.resolutionMinutes,
+          startedAt: now
+        }
+      });
+
+      const actorUserId = actor.role === 'GUEST' ? null : actor.id;
+      await tx.ticketHistory.create({
+        data: {
+          ticketId: id,
+          actorUserId,
+          eventType: 'REOPENED',
+          details: { reason, actorType: actor.role, cycleNumber }
+        }
+      });
       await tx.auditLog.create({
         data: {
-          actorUserId: actor.id,
+          actorUserId,
           action: 'REOPENED',
           entityType: 'TICKET',
           entityId: id,
           metadata: {
             previousStatus: TicketStatus.RESOLVED,
             newStatus: TicketStatus.OPEN,
-            cycleNumber: (last?.cycleNumber ?? 0) + 1
+            cycleNumber,
+            actorType: actor.role
           }
         }
       });
-      return current(tx, id);
+
+      const admins = await tx.user.findMany({
+        where: { role: 'ADMIN', isActive: true },
+        select: { id: true }
+      });
+      const recipientIds = new Set(admins.map(user => user.id));
+      if (ticket.assignedAgentId) {
+        const previousAgent = await tx.user.findFirst({
+          where: {
+            id: ticket.assignedAgentId,
+            isActive: true,
+            role: { in: ['AGENT', 'ADMIN'] }
+          },
+          select: { id: true }
+        });
+        if (previousAgent) recipientIds.add(previousAgent.id);
+      }
+
+      for (const recipientUserId of recipientIds) {
+        await tx.notification.create({
+          data: {
+            recipientUserId,
+            ticketId: id,
+            type: 'TICKET_REOPENED',
+            body: `El ticket ${ticket.code} fue reabierto y requiere atención.`,
+            dedupeKey: `ticket:${id}:reopened:${cycleNumber}:${recipientUserId}`
+          }
+        });
+      }
+
+      return {
+        ticket: await current(tx, id),
+        notificationRecipientIds: [...recipientIds]
+      };
     });
 
     await dispatchPendingTickets();
+    if (result.notificationRecipientIds.length) {
+      await publishNotificationUpdates(result.notificationRecipientIds);
+    }
 
-    return result;
+    return result.ticket;
   },
 
   changePriority(id: string, actor: Actor, priority: Priority) {
@@ -468,8 +585,10 @@ export const ticketLifecycleService = {
   },
 
   async history(id: string, actor: Actor) {
-    const ticket = await prisma.ticket.findUnique({ where: { id }, select: { id: true, conversation: { select: { userId: true } } } });
-    if (!ticket || (actor.role === 'CUSTOMER' && ticket.conversation?.userId !== actor.id)) {
+    const ticket = await prisma.ticket.findUnique({ where: { id }, select: { id: true, conversation: { select: { userId: true, guestSessionId: true } } } });
+    const isCustomerOwner = actor.role === 'CUSTOMER' && ticket?.conversation?.userId === actor.id;
+    const isGuestOwner = actor.role === 'GUEST' && ticket?.conversation?.guestSessionId === actor.id;
+    if (!ticket || (actor.role === 'CUSTOMER' && !isCustomerOwner) || (actor.role === 'GUEST' && !isGuestOwner)) {
       throw new LifecycleError(404, 'Ticket no encontrado');
     }
     return prisma.ticketHistory.findMany({ where: { ticketId: id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 500 });

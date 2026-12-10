@@ -8,6 +8,7 @@ import { TicketUseCases } from '../../../tickets/application/use-cases/TicketUse
 import { PrismaTicketRepository, TicketDomainError } from '../../../tickets/adapters/outbound/PrismaTicketRepository';
 import { agentService } from '../../../agents/application/AgentService';
 import { publishConversationMessage } from '../../../../infrastructure/realtime/message-publisher';
+import { publishNotificationUpdates } from '../../../../infrastructure/realtime/notification-updates';
 
 export const conversationRouter = Router();
 const useCases = new ConversationUseCases(new PrismaConversationRepository());
@@ -116,9 +117,13 @@ conversationRouter.post('/:id/messages', wrap(async (req, res) => {
   const result = await useCases.sendMessage(id, req.authUser!, body.data);
   if (result.created) {
     await publishConversationMessage(result.message);
+    if (result.notificationRecipientIds.length) {
+      await publishNotificationUpdates(result.notificationRecipientIds);
+    }
   }
 
-  res.status(result.created ? 201 : 200).json(result);
+  const { notificationRecipientIds: _recipientIds, ...response } = result;
+  res.status(result.created ? 201 : 200).json(response);
 }));
 
 conversationRouter.post('/:id/escalate', requireRole('CUSTOMER'), wrap(async (req, res) => {

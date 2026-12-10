@@ -2,6 +2,8 @@
 import { Prisma, Role } from '@prisma/client';
 
 import { prisma } from '../../../infrastructure/database/prisma';
+import { evaluateSlaMetric } from '../domain/sla-metrics';
+export { evaluateSlaMetric } from '../domain/sla-metrics';
 import {
   calculateBusinessMinutes,
   type BusinessWindow
@@ -38,37 +40,6 @@ const cycleView = {
 type SlaCycleView = Prisma.SlaCycleGetPayload<{
   select: typeof cycleView;
 }>;
-
-interface MetricEvaluation {
-  warning: boolean;
-  breach: boolean;
-}
-
-export function evaluateSlaMetric(
-  elapsedMinutes: number,
-  targetMinutes: number,
-  warningAlreadyRecorded: boolean,
-  breachAlreadyRecorded: boolean
-): MetricEvaluation {
-  if (
-    !Number.isFinite(elapsedMinutes) ||
-    !Number.isFinite(targetMinutes) ||
-    elapsedMinutes < 0 ||
-    targetMinutes <= 0
-  ) {
-    throw new Error('Valores inválidos para evaluar el SLA');
-  }
-
-  return {
-    warning:
-      !warningAlreadyRecorded &&
-      elapsedMinutes >= targetMinutes * 0.8,
-
-    breach:
-      !breachAlreadyRecorded &&
-      elapsedMinutes > targetMinutes
-  };
-}
 
 function timeToMinutes(value: Date): number {
   return value.getUTCHours() * 60 + value.getUTCMinutes();
@@ -379,8 +350,10 @@ export class SlaService {
       };
     }, {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      timeout: 60000
+      maxWait: 15_000,
+      timeout: 60_000
     });
+
   }
 }
 
