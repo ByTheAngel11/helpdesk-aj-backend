@@ -30,6 +30,8 @@ import {
   type BotSessionState
 } from '../domain/ports/BotSessionRepository';
 
+import { BotEscalationService } from './BotEscalationService';
+
 export class BotService {
   private readonly engine = new BotEngine();
   private readonly detector = new IntentDetector();
@@ -37,7 +39,8 @@ export class BotService {
   constructor(
     private readonly flows: BotFlowRepository,
     private readonly sessions: BotSessionRepository,
-    private readonly orders: BotOrderService
+    private readonly orders: BotOrderService,
+    private readonly escalation = new BotEscalationService()
   ) {}
 
   listFlows() {
@@ -84,13 +87,28 @@ export class BotService {
     conversationId: string,
     actor: ConversationActor
   ) {
-    const session = await this.sessions.findActiveSession(
+    const existing = await this.escalation.findExisting(
       conversationId,
       actor
     );
 
+    if (existing) {
+      return this.buildEscalatedResponse(
+        conversationId,
+        existing
+      );
+    }
+
+    const session =
+      await this.sessions.findActiveSession(
+        conversationId,
+        actor
+      );
+
     if (session) {
-      const node = await this.getCurrentNode(session);
+      const node = await this.getCurrentNode(
+        session
+      );
 
       return {
         ...this.buildResponse(session, node),
@@ -109,7 +127,7 @@ export class BotService {
         ...this.buildResponse(pending, null),
         action: 'HANDOFF',
         message:
-          'Completa tu solicitud de atención humana.',
+          'Tu solicitud de atención humana está pendiente.',
         requiresEscalation: true
       };
     }
@@ -126,12 +144,38 @@ export class BotService {
     input: BotInput,
     guestOrderActor?: OrderActor
   ) {
-    const session = await this.sessions.findActiveSession(
+    const existing = await this.escalation.findExisting(
       conversationId,
       actor
     );
 
+    if (existing) {
+      return this.buildEscalatedResponse(
+        conversationId,
+        existing
+      );
+    }
+
+    const session =
+      await this.sessions.findActiveSession(
+        conversationId,
+        actor
+      );
+
     if (!session) {
+      const pending =
+        await this.sessions.findPendingEscalation(
+          conversationId,
+          actor
+        );
+
+      if (pending && input.requestAgent === true) {
+        return this.completeEscalation(
+          pending,
+          actor
+        );
+      }
+
       throw new BotSessionError(
         409,
         'No existe una sesión activa del bot'
@@ -164,7 +208,9 @@ export class BotService {
       selectedOption?.label ??
       '';
 
-    const normalized = this.detector.normalize(text);
+    const normalized = this.detector.normalize(
+      text
+    );
 
     const intent = this.detector.detect(
       text,
@@ -173,24 +219,35 @@ export class BotService {
 
     const isMenuRequest =
       normalized === 'volver al menu' ||
-      this.detector.detect(text)?.intent === 'BACK_TO_MENU';
+      this.detector.detect(text)?.intent ===
+        'BACK_TO_MENU';
 
     const isHumanRequest =
       input.requestAgent === true ||
       normalized === 'hablar con un agente' ||
-      result.action === 'HANDOFF';
+      (
+        !input.optionId &&
+        result.action === 'HANDOFF' &&
+        (
+          intent === 'HUMAN_SUPPORT' ||
+          ['agente', 'asesor', 'operador']
+            .includes(normalized)
+        )
+      );
 
-    if (session.awaitingOrderSelection &&
-        !isHumanRequest &&
-        !isMenuRequest) {
-
+    if (
+      session.awaitingOrderSelection &&
+      !isHumanRequest &&
+      !isMenuRequest
+    ) {
       orderResult = await this.orders.select(
         orderActor,
         input.text ?? ''
       );
 
       if (orderResult.awaitingOrderSelection) {
-        const attempts = session.invalidAttempts + 1;
+        const attempts =
+          session.invalidAttempts + 1;
 
         if (attempts >= 2) {
           orderResult.message +=
@@ -236,7 +293,8 @@ export class BotService {
         if (destination) {
           result = destination.result;
           nextNode = destination.node;
-          targetVersionId = destination.versionId;
+          targetVersionId =
+            destination.versionId;
         }
       }
 
@@ -267,7 +325,11 @@ export class BotService {
           nextNode.nodeType === 'HANDOFF'
         ) {
           result = {
-            ...this.engine.process(nextNode, {}, 0),
+            ...this.engine.process(
+              nextNode,
+              {},
+              0
+            ),
             message: nextNode.content
           };
 
@@ -278,7 +340,8 @@ export class BotService {
       const isOrderQuery =
         intent === 'ORDER_STATUS' ||
         intent === 'ORDER_DELAY' ||
-        normalized === 'consultar estado del pedido' ||
+        normalized ===
+          'consultar estado del pedido' ||
         normalized === 'pedido retrasado';
 
       if (
@@ -290,6 +353,14 @@ export class BotService {
           orderActor
         );
       }
+    }
+
+    if (result.action === 'HANDOFF') {
+      result = {
+        ...result,
+        message:
+          'Tu consulta requiere atención humana. Estamos registrando tu solicitud.'
+      };
     }
 
     const customerMessage =
@@ -304,12 +375,21 @@ export class BotService {
       targetVersionId,
       selectedOrderCode:
         orderResult?.selectedOrderCode,
+
       awaitingOrderSelection:
         orderResult?.awaitingOrderSelection ??
         (isMenuRequest ? false : undefined),
+
       botMessageOverride:
         orderResult?.message
     });
+
+    if (result.action === 'HANDOFF') {
+      return this.completeEscalation(
+        updated,
+        actor
+      );
+    }
 
     const finishedNode = updated.finishedAt
       ? null
@@ -318,15 +398,83 @@ export class BotService {
         : node;
 
     return {
-      ...this.buildResponse(updated, finishedNode),
+      ...this.buildResponse(
+        updated,
+        finishedNode
+      ),
       action: result.action,
       message:
         orderResult?.message ||
         result.message ||
         finishedNode?.content ||
         '',
-      requiresEscalation:
-        result.action === 'HANDOFF'
+      requiresEscalation: false
+    };
+  }
+
+  private async completeEscalation(
+    session: BotSessionState,
+    actor: ConversationActor
+  ) {
+    try {
+      const escalation =
+        await this.escalation.escalate(
+          session.conversationId,
+          actor,
+          session.selectedOrderCode
+        );
+
+      return this.buildEscalatedResponse(
+        session.conversationId,
+        escalation
+      );
+    } catch (error) {
+      console.error(
+        'No se completó el escalamiento automático:',
+        error
+      );
+
+      return {
+        ...this.buildResponse(session, null),
+        action: 'HANDOFF',
+        message:
+          'No pudimos completar automáticamente tu solicitud. Puedes solicitar atención humana manualmente.',
+        requiresEscalation: true
+      };
+    }
+  }
+
+  private buildEscalatedResponse(
+    conversationId: string,
+    escalation: {
+      ticketId: string;
+      ticketCode: string;
+      assignedAgentId: string | null;
+      attentionState: string;
+    }
+  ) {
+    const assigned = Boolean(
+      escalation.assignedAgentId
+    );
+
+    return {
+      conversationId,
+      finished: true,
+      offerAgent: false,
+      invalidAttempts: 0,
+      awaitingOrderSelection: false,
+      requiresEscalation: false,
+      action: 'ESCALATED',
+      node: null,
+      ticketId: escalation.ticketId,
+      ticketCode: escalation.ticketCode,
+      assignedAgentId:
+        escalation.assignedAgentId,
+      attentionState:
+        escalation.attentionState,
+      message: assigned
+        ? `Tu ticket ${escalation.ticketCode} fue registrado y asignado a un agente.`
+        : `Tu ticket ${escalation.ticketCode} fue registrado. Está pendiente de asignación.`
     };
   }
 
@@ -343,7 +491,10 @@ export class BotService {
       'BUSINESS'
     );
 
-    if (!intent || intent.intent === 'HUMAN_SUPPORT') {
+    if (
+      !intent ||
+      intent.intent === 'HUMAN_SUPPORT'
+    ) {
       return null;
     }
 
@@ -359,15 +510,17 @@ export class BotService {
     const versions = [
       session.versionId,
       ...publishedFlows
-        .filter(
-          flow => flow.versionId !== session.versionId
+        .filter(flow =>
+          flow.versionId !== session.versionId
         )
         .map(flow => flow.versionId)
     ];
 
     for (const versionId of versions) {
       const startNode =
-        await this.flows.findStartNode(versionId);
+        await this.flows.findStartNode(
+          versionId
+        );
 
       if (!startNode) {
         continue;
@@ -386,10 +539,11 @@ export class BotService {
         continue;
       }
 
-      const destination = await this.flows.findNode(
-        versionId,
-        result.nextNodeId
-      );
+      const destination =
+        await this.flows.findNode(
+          versionId,
+          result.nextNodeId
+        );
 
       if (
         !destination ||
@@ -506,7 +660,8 @@ export class BotService {
       finished: session.finishedAt !== null,
       invalidAttempts: session.invalidAttempts,
       offerAgent: session.invalidAttempts >= 2,
-      selectedOrderCode: session.selectedOrderCode,
+      selectedOrderCode:
+        session.selectedOrderCode,
       awaitingOrderSelection:
         session.awaitingOrderSelection,
 
@@ -525,7 +680,9 @@ export class BotService {
                   'volver al menu',
                   'hablar con un agente'
                 ].includes(
-                  this.detector.normalize(option.label)
+                  this.detector.normalize(
+                    option.label
+                  )
                 )
               )
               .map(option => ({
